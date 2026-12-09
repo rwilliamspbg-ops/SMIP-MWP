@@ -25,13 +25,13 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Add CI enforcement so Lean builds fail on any `sorry`, `admit`, or `axiom`.
 - [x] Lean source under `formal/lean4/Lean` currently contains no `sorry`, `admit`, or `axiom`.
 - [x] Add conformance tests that compare Go behavior against Lean-specified cases.
-	- Next proof: prove `lookupOrPredict_hash` equals the Go control-flow model for table representations (parity theorem) (requires modeling SHA256 or equivalence witness).
-	- Progress: discovered a concrete counterexample where `predictiveIndex_sha256 ≠ predictiveIndex` (example: `src=1,dst=2,flow=3,len=5`).
-	- Implication: cannot prove general equality without aligning `combHash` to the SHA256 model or restricting the input domain. Options: (1) set `combHash := sha256_model_be32` for spec parity, (2) use conformance vectors, (3) port verified SHA256 for full fidelity.
-	- Action taken: aligned spec by setting `combHash := sha256_model_be32` so `predictiveIndex` reflects the modeled SHA256 extraction.
-	- Result: the parity obligation reduces to checking the SHA model faithfully reflects Go's SHA256 first-4-bytes for test vectors (conformance), or porting verified SHA256 for full proof.
-	- Generated a sample set of real SHA256 vectors: `formal/lean4/SmipSha256Vectors_sample.csv`.
-	- Lean parity proof status: `lookupOrPredict_parity` now discharges the SHA256-vs-model parity obligation for the current spec.
+	- Parity status: `lookupOrPredict_parity` is proven by setting
+	  `combHash := sha256_model_be32`, so the Lean predictive index follows
+	  the modeled SHA-256 extraction. The remaining fidelity gap is that
+	  the model uses a SHA-256 abstraction, not a verified SHA-256
+	  implementation; full fidelity needs a verified SHA-256 port or
+	  conformance vectors against Go's SHA-256. Sample vectors are in
+	  `formal/lean4/SmipSha256Vectors_sample.csv`.
 
 ## Module Coverage
 
@@ -50,9 +50,9 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 
 ### Wire Format
 
-- [x] Add [Lean/Smip/WireSpec.lean](Lean/Smip/WireSpec.lean) for header size, offsets, and marshal length (full round-trip inverse not yet formalized).
+- [x] Add [Lean/Smip/WireSpec.lean](Lean/Smip/WireSpec.lean) for header size, offsets, marshal length, and strict-length parsing (full round-trip inverse not yet formalized).
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) header size and field offsets.
-- [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) Marshal/Parse field extraction (round-trip inverse not yet formalized).
+- [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) Marshal/Parse field extraction and strict-length rejection (round-trip inverse not yet formalized).
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) marshal length and fixed-size bounds.
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) zero-copy view/setter invariants.
 
