@@ -3,8 +3,8 @@ namespace Smip
 /-!
 Lean model for the Go wire header layout in [internal/wire/header.go](../../internal/wire/header.go).
 
-The spec records the fixed header size, field offsets, and a round-trip theorem
-for the structural header representation used by the Go code.
+The spec records the fixed header size, field offsets, and marshal length,
+with strict-length parsing that rejects trailing bytes.
 -/
 
 abbrev Byte := Nat
@@ -94,36 +94,39 @@ def marshal (h : WireHeader) : List Byte :=
 def vecOfList {α : Type} (l : List α) (n : Nat) (h : l.length = n) : Vector α n :=
   ⟨l.toArray, by simp [h]⟩
 
-/-- Parse a byte list back into a `WireHeader` when the length is sufficient. -/
+/-- Parse a byte list back into a `WireHeader` when its length is exactly
+    `headerSize`; any other length returns `none`. -/
 def parse (bs : List Byte) : Option WireHeader :=
-  if hlt : bs.length < headerSize then none else
-  let src := bs.take 32
-  let dst := (bs.drop 32).take 32
-  let flow := (bs.drop 64).take 4
-  let seq := (bs.drop 68).take 8
-  let session := (bs.drop 72).take 16
-  let flags := (bs.drop 88).take 2
-  let len := (bs.drop 90).take 2
-  have hge : headerSize ≤ bs.length := by omega
-  have h96 : 96 ≤ bs.length := by simpa [headerSize] using hge
-  some {
-    SrcID := vecOfList src 32 (by
-      dsimp [src]
-      rw [List.length_take]
-      omega),
-    DstID := vecOfList dst 32 (by
-      dsimp [dst]
-      rw [List.length_take, List.length_drop]
-      omega),
-    FlowLabel := bytesToNat flow,
-    SeqNum := bytesToNat seq,
-    SessionID := vecOfList session 16 (by
-      dsimp [session]
-      rw [List.length_take, List.length_drop]
-      omega),
-    Flags := bytesToNat flags,
-    Length := bytesToNat len
-  }
+  if hlt : bs.length < headerSize then none
+  else if hgt : headerSize < bs.length then none
+  else
+    let src := bs.take 32
+    let dst := (bs.drop 32).take 32
+    let flow := (bs.drop 64).take 4
+    let seq := (bs.drop 68).take 8
+    let session := (bs.drop 72).take 16
+    let flags := (bs.drop 88).take 2
+    let len := (bs.drop 90).take 2
+    have hge : headerSize ≤ bs.length := by omega
+    have h96 : 96 ≤ bs.length := by simpa [headerSize] using hge
+    some {
+      SrcID := vecOfList src 32 (by
+        dsimp [src]
+        rw [List.length_take]
+        omega),
+      DstID := vecOfList dst 32 (by
+        dsimp [dst]
+        rw [List.length_take, List.length_drop]
+        omega),
+      FlowLabel := bytesToNat flow,
+      SeqNum := bytesToNat seq,
+      SessionID := vecOfList session 16 (by
+        dsimp [session]
+        rw [List.length_take, List.length_drop]
+        omega),
+      Flags := bytesToNat flags,
+      Length := bytesToNat len
+    }
 
 /-- The modeled wire header has the same fixed-size layout as the Go struct. -/
 theorem header_layout :
@@ -147,6 +150,22 @@ theorem natToBytes_length (n x : Nat) : (natToBytes n x).length = n := by
 theorem marshal_length (h : WireHeader) : (marshal h).length = headerSize := by
   dsimp [marshal, headerSize]
   simp only [List.length_append, Vector.length_toList, natToBytes_length]
+
+/-- `parse` rejects any length other than the fixed 96-byte header, including
+    trailing bytes, matching the Go strict-length checks. -/
+theorem parse_rejects_non_canonical_length (bs : List Byte) (h : bs.length ≠ headerSize) :
+    parse bs = none := by
+  by_cases hlt : bs.length < headerSize
+  · simp [parse, hlt]
+  · by_cases hgt : headerSize < bs.length
+    · simp [parse, hgt]
+    · exfalso
+      apply h
+      omega
+
+/-- Marshalling a header always produces a 96-byte input that `parse` accepts. -/
+theorem parse_marshal_some (h : WireHeader) : (parse (marshal h)).isSome = true := by
+  simp [parse, marshal_length h]
 
 /-- Helper: bytesToNat . natToBytes inverse for fixed-length big-endian representations. -/
 theorem bytesToNat_natToBytes_inverse :
