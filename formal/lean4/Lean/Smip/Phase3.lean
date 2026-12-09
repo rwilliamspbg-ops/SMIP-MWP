@@ -7,11 +7,12 @@ import Smip.WireSpec
 namespace Smip
 
 /-!
-Phase 3 formalization skeleton.
+Phase 3 formalization.
 
-This file contains initial datatypes and theorem stubs for routing properties.
-TODO: replace the simplistic model with a verified network model (nodes, edges,
-routing tables, and forwarding semantics).
+Model scope: nodes are natural-number IDs, and a routing table is a total
+function `Node → Node → Option Node`. The model abstracts physical topology,
+links, and edge weights; it is sufficient for the proven TTL/loop-freedom
+properties below. A richer topology/edge-weighted model is future work.
 -/
 
 /- Richer network model for initial formalization. -/
