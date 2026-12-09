@@ -673,6 +673,8 @@ Session cache warming, AEAD pre-allocation, cipher suite optimization.
 
 **File to Create:** `formal/lean4/Routing.lean`
 
+> **Note:** the Lean block below is a non-compiled illustration from the original plan. The `sorry` placeholders are not proofs and are not part of the Lean build; current formalization lives under `formal/lean4/Lean`.
+
 ```lean
 -- Formal specification of routing behavior in Lean 4
 

@@ -90,7 +90,7 @@ go test -v -count=1 ./...
 --- PASS: TestXxx (0.00s)
 PASS
 ok      github.com/smip-mwp/cmd/mohawk-node    0.123s
-ok      github.com/smip-mwp/internal/xxx        0.456s
+ok      github.com/smip-mwp/<package>        0.456s
 ```
 
 ### 5. Race Detector Tests

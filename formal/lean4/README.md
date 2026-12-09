@@ -24,7 +24,7 @@ code -r .
 Project layout
 
 - `lakefile.lean` — Lake project file
-- `Lean/Smip/Phase3.lean` — proof skeletons and TODO theorems
+- `Lean/Smip/Phase3.lean` — routing model and proved theorems (model scope noted in Phase3.lean)
 - `Lean/Smip/RoutingSpec.lean` — Lean spec for the router policy table and exact-match lookup behavior
 - `Lean/Smip/RouterModel.lean` — Lean spec for routing entries, exact lookup, update, and fallback existence
 - `Lean/Smip/CryptoSpec.lean` — Lean spec for HKDF cache bounds and hybrid handshake length constants

@@ -28,8 +28,9 @@ type RouteEntry struct {
 	LastSeen   time.Time
 }
 
-// Table is a simple in-memory sovereign routing table with a small predictive
-// next-hop selector used as a stub for ML/policy-driven decisions.
+// Table is a simple in-memory sovereign routing table with a deterministic
+// predictive next-hop baseline. ML/policy-driven selection is a separate
+// extension point; the current selector is intentionally lightweight.
 type Table struct {
 	mu      sync.RWMutex
 	entries map[[32]byte]RouteEntry
