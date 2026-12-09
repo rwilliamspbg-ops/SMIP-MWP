@@ -10,7 +10,7 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Current model inventory completed for routing, crypto, wire, AF_XDP, and CLI Go surfaces.
 - [x] Remove the remaining proof hole in the Fin-based fmap lemma and keep the Lean source free of `sorry`, `admit`, and `axiom`.
 - [x] Add a Lean routing-policy spec for exact lookup and default policy seeding.
-- [x] Add a Lean wire-header spec for layout and marshal/parse round-trips.
+- [x] Add a Lean wire-header spec for layout, marshal length, and offset bounds (full round-trip inverse not yet formalized).
 - [x] Add a Lean route-table spec for RouteEntry, exact lookup, and fallback lookup shape.
 - [x] Add a Lean crypto constants spec for HKDF cache and handshake lengths.
 - [x] Add a Lean AF_XDP lifecycle spec for shard bounds and start/stop behavior.
@@ -50,9 +50,9 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 
 ### Wire Format
 
-- [x] Add [Lean/Smip/WireSpec.lean](Lean/Smip/WireSpec.lean) for header size, offsets, and round-trip structure.
+- [x] Add [Lean/Smip/WireSpec.lean](Lean/Smip/WireSpec.lean) for header size, offsets, and marshal length (full round-trip inverse not yet formalized).
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) header size and field offsets.
-- [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) Marshal/Parse round-trip invariants.
+- [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) Marshal/Parse field extraction (round-trip inverse not yet formalized).
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) marshal length and fixed-size bounds.
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) zero-copy view/setter invariants.
 

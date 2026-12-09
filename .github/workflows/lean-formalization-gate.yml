@@ -36,7 +36,7 @@ jobs:
       - name: Build Lean project
         working-directory: formal/lean4
         run: |
-          "$HOME/.elan/bin/lake" build
+          "$HOME/.elan/bin/lake" build Smip
 
       - name: Run conformance tests
         run: |

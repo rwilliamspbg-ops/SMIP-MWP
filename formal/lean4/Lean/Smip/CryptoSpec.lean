@@ -1,3 +1,5 @@
+import Smip.RouterModel
+
 namespace Smip
 
 /-!
@@ -5,7 +7,6 @@ Lean model for the crypto constants and cache bounds used by the Go hybrid KEX
 and HKDF cache implementation.
 -/
 
-abbrev ByteSeq := List Nat
 
 /-- A minimal HKDF cache key based on the lengths of the derived inputs. -/
 abbrev HKDFCacheKey := Nat × Nat
