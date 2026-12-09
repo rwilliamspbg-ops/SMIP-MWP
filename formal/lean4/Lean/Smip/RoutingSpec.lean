@@ -1,6 +1,8 @@
+import Smip.RouterModel
+
 namespace Smip
 
-/--
+/-!
 Lean model for the current Go routing policy surface.
 
 This file captures the default policy seed and the exact-match update/lookup
@@ -73,7 +75,8 @@ theorem lookup_seed_default : lookupPolicy seedDefaultPolicies 0 = some defaultP
 /-- The seeded router has no exact policy for nonzero keys. -/
 theorem lookup_seed_default_other (k : PolicyKey) (hk : k ≠ 0) :
     lookupPolicy seedDefaultPolicies k = none := by
-  simp [seedDefaultPolicies, lookupPolicy, defaultPolicy, hk]
+  simp [seedDefaultPolicies, lookupPolicy, defaultPolicy]
+  exact fun h => hk h.symm
 
 /-- Updating a policy makes the new policy visible to exact lookup at the same key. -/
 theorem lookup_updatePolicy_hit (policies : PolicyTable) (key : PolicyKey) (policy : RoutePolicy) :
@@ -84,7 +87,14 @@ theorem lookup_updatePolicy_hit (policies : PolicyTable) (key : PolicyKey) (poli
 theorem lookup_updatePolicy_other (policies : PolicyTable) (key otherKey : PolicyKey)
     (policy : RoutePolicy) (hne : otherKey ≠ key) :
     lookupPolicy (updatePolicy policies key policy) otherKey = lookupPolicy policies otherKey := by
-  simp [updatePolicy, lookupPolicy, hne]
+  cases policies with
+  | nil =>
+      simp [updatePolicy, lookupPolicy]
+      exact fun h => hne h.symm
+  | cons p rest =>
+      simp [updatePolicy, lookupPolicy]
+      intro h
+      exact False.elim (hne h.symm)
 
 /-- The default fallback is used when no exact policy exists. -/
 theorem lookupPolicyOrDefault_none (policies : PolicyTable) (key : PolicyKey)
@@ -115,7 +125,7 @@ theorem enhanced_additive_wrapper_preserves_lookup (table : EnhancedRouteTable) 
 theorem updatePolicy_priority_one (policies : PolicyTable) (key : PolicyKey)
     (policy : RoutePolicy) :
     (lookupPolicyOrDefault (updatePolicy policies key { policy with Priority := 1 }) key).Priority = 1 := by
-  simp [lookupPolicyOrDefault, lookup_updatePolicy_hit, updatePolicy]
+  simp [lookupPolicyOrDefault, updatePolicy, lookupPolicy]
 
 /-- The seeded default policy carries the expected lower-priority value. -/
 theorem defaultPolicy_priority_ten : defaultPolicy.Priority = 10 := by

@@ -1,4 +1,5 @@
 import Lake
+import Smip.RouterModel
 
 /-
 Lightweight Lean spec for Crypto handshake/session invariants.
@@ -10,7 +11,6 @@ operations so properties can be discharged without crypto primitives.
 
 namespace Smip
 
-abbrev ByteSeq := List Nat
 
 /-- Simplified handshake phases mirrored from the Go session state machine. -/
 inductive HandshakePhase where

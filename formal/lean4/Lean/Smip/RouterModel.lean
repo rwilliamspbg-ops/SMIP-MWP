@@ -47,7 +47,7 @@ theorem lookup_updateRoute_hit (table : RouteTable) (entry : RouteEntry) :
 theorem lookup_updateRoute_other (table : RouteTable) (entry : RouteEntry) (dst : ByteSeq)
     (hne : dst ≠ entry.DestID) :
     lookupNextHop (updateRoute table entry) dst = lookupNextHop table dst := by
-  simp [updateRoute, lookupNextHop, hne]
+      simp [updateRoute, lookupNextHop, hne, eq_comm]
 
 /-- Route-table updates preserve exact lookup for unrelated destinations. -/
 theorem routeTable_update_preserves_lookup (table : RouteTable) (entry : RouteEntry)
@@ -57,12 +57,12 @@ theorem routeTable_update_preserves_lookup (table : RouteTable) (entry : RouteEn
 
 /-- A nonempty table always has some next hop available for predictive fallback. -/
 theorem predictive_fallback_exists (table : RouteTable) (h : table ≠ []) :
-    ∃ nextHop : ByteSeq, True := by
+    ∃ _nextHop : ByteSeq, True := by
   cases table with
   | nil => contradiction
   | cons entry rest =>
-    use entry.NextHopID
-    trivial
+      refine ⟨entry.NextHopID, ?_⟩
+      simp
 
 /-- Predictive fallback in the spec model chooses the first available next hop. -/
 def predictiveNextHop : RouteTable → Option ByteSeq
@@ -109,24 +109,17 @@ def predictiveIndex_sha256 (src dst : ByteSeq) (flow : Nat) (len : Nat) : Nat :=
 theorem sha256_model_be32_lt_2pow32 (src dst : ByteSeq) :
   ∀ flow, sha256_model_be32 src dst flow < 256 ^ 4 := by
   intro flow
-  dsimp [sha256_model_be32, sha256_model_byte, bytes_be32_to_nat]
+  dsimp [sha256_model_be32]
   have hb0 : sha256_model_byte src dst flow 0 < 256 := by simp [sha256_model_byte]; apply Nat.mod_lt; decide
   have hb1 : sha256_model_byte src dst flow 1 < 256 := by simp [sha256_model_byte]; apply Nat.mod_lt; decide
   have hb2 : sha256_model_byte src dst flow 2 < 256 := by simp [sha256_model_byte]; apply Nat.mod_lt; decide
   have hb3 : sha256_model_byte src dst flow 3 < 256 := by simp [sha256_model_byte]; apply Nat.mod_lt; decide
-  have : ((sha256_model_byte src dst flow 0) * 256 + sha256_model_byte src dst flow 1) * 256 * 256 +
-           (sha256_model_byte src dst flow 2 * 256 + sha256_model_byte src dst flow 3) < 256 ^ 4 := by
-    calc
-      ((sha256_model_byte src dst flow 0) * 256 + sha256_model_byte src dst flow 1) * 256 * 256 +
-        (sha256_model_byte src dst flow 2 * 256 + sha256_model_byte src dst flow 3)
-          = ((sha256_model_byte src dst flow 0) * 256 + sha256_model_byte src dst flow 1) * 256 ^ 2 +
-              (sha256_model_byte src dst flow 2 * 256 + sha256_model_byte src dst flow 3) := by ring
-      _ ≤ (255 * 256 + 255) * 256 ^ 2 + (255 * 256 + 255) := by
-        apply Nat.mul_le_mul_left; apply Nat.le_trans (by decide) (by decide)
-      _ = (256 ^ 2 - 1) * 256 ^ 2 + (256 ^ 2 - 1) := by norm_num
-      _ = 256 ^ 4 - 1 := by ring
-      _ < 256 ^ 4 := by apply Nat.lt_of_le_of_lt; exact le_rfl; simp [Nat.pred_lt]
-  exact this
+  have hbound :
+      (((sha256_model_byte src dst flow 0) * 256 + sha256_model_byte src dst flow 1) * 256 +
+          sha256_model_byte src dst flow 2) * 256 +
+        sha256_model_byte src dst flow 3 < 256 ^ 4 := by
+    omega
+  simpa using hbound
 
 /-- Boundedness: when table is non-empty, the SHA256-derived index is < table.length. -/
 theorem predictiveIndex_sha256_bounded {src dst : ByteSeq} {flow : Nat} {table : RouteTable} (h : table ≠ []) :
@@ -134,18 +127,14 @@ theorem predictiveIndex_sha256_bounded {src dst : ByteSeq} {flow : Nat} {table :
   cases table with
   | nil => contradiction
   | cons _ rest =>
-    dsimp [predictiveIndex_sha256]
-    have : table.length = Nat.succ rest.length := by simp
-    simp [this]
-    apply Nat.mod_lt
-    apply Nat.zero_lt_succ
+      dsimp [predictiveIndex_sha256]
+      exact Nat.mod_lt _ (by simp)
 
 /-- The predictive indices based on `combHash` and on the modeled SHA256 are definitionally equal
     because `combHash` aliases `sha256_model_be32`. -/
 theorem predictiveIndex_eq_sha256 (src dst : ByteSeq) (flow : Nat) (len : Nat) :
-  predictiveIndex src dst flow len = predictiveIndex_sha256 src dst flow := by
+  predictiveIndex src dst flow len = predictiveIndex_sha256 src dst flow len := by
   dsimp [predictiveIndex, predictiveIndex_sha256, combHash]
-  rfl
 
 
 /-- Helper: get the `n`-th next-hop ID from a `RouteTable` (0-based). -/
@@ -175,16 +164,13 @@ theorem predictiveIndex_bounded {src dst : ByteSeq} {flow : Nat} {table : RouteT
   cases table with
   | nil => contradiction
   | cons _ rest =>
-    dsimp [predictiveIndex]
-    have : table.length = Nat.succ rest.length := by simp
-    simp [this]
-    apply Nat.mod_lt
-    apply Nat.zero_lt_succ
+      dsimp [predictiveIndex]
+      exact Nat.mod_lt _ (by simp)
 
 /-- When exact lookup misses and the table is non-empty, `lookupOrPredict_hash`
     yields the same result as `predictiveNextHopByIndex`. -/
 theorem lookupOrPredict_hash_fallback (table : RouteTable) (src dst : ByteSeq) (flow : Nat)
-    (h : lookupNextHop table dst = none) (hne : table ≠ []) :
+    (h : lookupNextHop table dst = none) (_hne : table ≠ []) :
     lookupOrPredict_hash table src dst flow = predictiveNextHopByIndex table src dst flow := by
   simp [lookupOrPredict_hash, h]
 
@@ -200,9 +186,11 @@ theorem lookupOrPredict_index_zero_eq_first (table : RouteTable) (src dst : Byte
   cases table with
   | nil => contradiction
   | cons entry rest =>
-    dsimp [predictiveNextHopByIndex, getNthNextHop]
-    simp [hidx]
-    simp [predictiveNextHop]
+      dsimp [predictiveNextHopByIndex, getNthNextHop, predictiveNextHop]
+      have hlen : (entry :: rest).length = rest.length + 1 := by simp
+      rw [← hlen]
+      rw [hidx]
+      rfl
 
 /-- SHA256-based predictive helpers: use the modeled SHA256 bytes to compute a
     big-endian u32 and derive an index, mirroring Go's `binary.BigEndian.Uint32(sum[:4]) % len`. -/
@@ -228,9 +216,10 @@ theorem lookupOrPredict_sha256_parity (table : RouteTable) (src dst : ByteSeq) (
   cases table with
   | nil => contradiction
   | cons entry rest =>
-    dsimp [predictiveNextHopByIndex_sha256, predictiveNextHopByIndex, getNthNextHop]
-    rw [hidx]
-    simp
+      dsimp [predictiveNextHopByIndex_sha256, predictiveNextHopByIndex, getNthNextHop]
+      have hlen : (entry :: rest).length = rest.length + 1 := by simp
+      rw [← hlen]
+      rw [hidx]
 
 /- Using the definitionally-equal `combHash := sha256_model_be32` we can
    discharge the index-equivalence obligation and obtain full parity between
@@ -262,6 +251,6 @@ theorem lookupOrPredict_fallback (table : RouteTable) (dst : ByteSeq)
 /-- Removing the matching destination eliminates the exact lookup hit. -/
 theorem lookup_removeRoute_hit (table : RouteTable) (entry : RouteEntry) :
     lookupNextHop (removeRoute (updateRoute table entry) entry.DestID) entry.DestID = lookupNextHop table entry.DestID := by
-  simp [updateRoute, removeRoute, lookupNextHop]
+  simp [updateRoute, removeRoute]
 
 end Smip

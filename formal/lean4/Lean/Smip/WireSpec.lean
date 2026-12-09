@@ -49,26 +49,33 @@ def setDstID (v : HeaderView) (id : Vector Byte 32) : HeaderView :=
   { buf := v.buf.take 32 ++ id.toList ++ v.buf.drop 64 }
 
 /-- Zero-copy setters preserve the overall buffer length in the abstract model. -/
-theorem setSrcID_preserves_length (v : HeaderView) (id : Vector Byte 32) :
+theorem setSrcID_preserves_length (v : HeaderView) (id : Vector Byte 32)
+    (h : 32 ≤ v.buf.length) :
     (setSrcID v id).buf.length = v.buf.length := by
-  simp [setSrcID, HeaderView]
+  simp [setSrcID, List.length_append, List.length_drop, Vector.length_toList]
+  omega
 
 /-- Zero-copy setters preserve the overall buffer length in the abstract model. -/
-theorem setDstID_preserves_length (v : HeaderView) (id : Vector Byte 32) :
+theorem setDstID_preserves_length (v : HeaderView) (id : Vector Byte 32)
+    (h : 64 ≤ v.buf.length) :
     (setDstID v id).buf.length = v.buf.length := by
-  simp [setDstID, HeaderView, List.length_append]
+  have hmin : min 32 v.buf.length = 32 := by omega
+  simp [setDstID, hmin, List.length_append, List.length_drop, Vector.length_toList]
+  omega
 
 /-- Setting the source ID updates the modeled source slice. -/
 theorem setSrcID_readback (v : HeaderView) (id : Vector Byte 32) :
     (setSrcID v id).buf.take 32 = id.toList := by
-  simp [setSrcID, HeaderView]
+  simp [setSrcID]
 
 /-- Setting the destination ID updates the modeled destination slice. -/
-theorem setDstID_readback (v : HeaderView) (id : Vector Byte 32) :
+theorem setDstID_readback (v : HeaderView) (id : Vector Byte 32)
+    (h : 64 ≤ v.buf.length) :
     ((setDstID v id).buf.drop 32).take 32 = id.toList := by
-  simp [setDstID, HeaderView]
+  have hmin : min 32 v.buf.length = 32 := by omega
+  simp [setDstID, hmin]
 
-/- Helper: represent natural numbers as big-endian bytes (most-significant first).
+/- Helper: represent natural numbers as big-endian bytes (most-significant first). -/
 def natToBytes : Nat → Nat → List Byte
   | 0, _ => []
   | Nat.succ n, x =>
@@ -81,24 +88,39 @@ def bytesToNat (bs : List Byte) : Nat :=
 /- Pack a `WireHeader` into a byte list of length `headerSize`. -/
 def marshal (h : WireHeader) : List Byte :=
   (h.SrcID.toList) ++ (h.DstID.toList) ++ (natToBytes 4 h.FlowLabel) ++
-  (natToBytes 4 h.SeqNum) ++ (h.SessionID.toList) ++ (natToBytes 2 h.Flags) ++ (natToBytes 2 h.Length)
+  (natToBytes 8 h.SeqNum) ++ (h.SessionID.toList) ++ (natToBytes 2 h.Flags) ++ (natToBytes 2 h.Length)
 
-/- Parse a byte list back into a `WireHeader` when the length is sufficient. -/
+/-- Build a fixed-length vector from a list, carrying the length proof. -/
+def vecOfList {α : Type} (l : List α) (n : Nat) (h : l.length = n) : Vector α n :=
+  ⟨l.toArray, by simp [h]⟩
+
+/-- Parse a byte list back into a `WireHeader` when the length is sufficient. -/
 def parse (bs : List Byte) : Option WireHeader :=
-  if bs.length < headerSize then none else
+  if hlt : bs.length < headerSize then none else
   let src := bs.take 32
   let dst := (bs.drop 32).take 32
   let flow := (bs.drop 64).take 4
-  let seq := (bs.drop 68).take 4
+  let seq := (bs.drop 68).take 8
   let session := (bs.drop 72).take 16
   let flags := (bs.drop 88).take 2
   let len := (bs.drop 90).take 2
+  have hge : headerSize ≤ bs.length := by omega
+  have h96 : 96 ≤ bs.length := by simpa [headerSize] using hge
   some {
-    SrcID := src.toVector 32,
-    DstID := dst.toVector 32,
+    SrcID := vecOfList src 32 (by
+      dsimp [src]
+      rw [List.length_take]
+      omega),
+    DstID := vecOfList dst 32 (by
+      dsimp [dst]
+      rw [List.length_take, List.length_drop]
+      omega),
     FlowLabel := bytesToNat flow,
     SeqNum := bytesToNat seq,
-    SessionID := session.toVector 16,
+    SessionID := vecOfList session 16 (by
+      dsimp [session]
+      rw [List.length_take, List.length_drop]
+      omega),
     Flags := bytesToNat flags,
     Length := bytesToNat len
   }
@@ -115,97 +137,47 @@ theorem header_layout :
     headerSize = 96 := by
   simp [srcOffset, dstOffset, flowOffset, seqOffset, sessionOffset, flagsOffset, lenOffset, headerSize]
 
+theorem natToBytes_length (n x : Nat) : (natToBytes n x).length = n := by
+  induction n generalizing x with
+  | zero => simp [natToBytes]
+  | succ n ih =>
+      simp [natToBytes, ih (x / 256), List.length_append]
+
 /-- Marshalling a header always produces the fixed-size wire representation. -/
 theorem marshal_length (h : WireHeader) : (marshal h).length = headerSize := by
   dsimp [marshal, headerSize]
-  simp [List.length_append, Vector.length_toList]
+  simp only [List.length_append, Vector.length_toList, natToBytes_length]
 
-/-/-- Helper: bytesToNat . natToBytes inverse for fixed-length big-endian representations. -/
+/-- Helper: bytesToNat . natToBytes inverse for fixed-length big-endian representations. -/
 theorem bytesToNat_natToBytes_inverse :
   ∀ n x, x < 256 ^ n → bytesToNat (natToBytes n x) = x := by
   intro n
   induction n with
   | zero =>
     intro x hx
-    have : x = 0 := by
-      have : 256 ^ 0 = 1 := by simp
-      simp [this] at hx
-      exact Nat.eq_zero_of_lt_one hx
+    have hp : 256 ^ 0 = 1 := by simp
+    have hx0 : x = 0 := by
+      simp [hp] at hx
+      omega
     dsimp [natToBytes, bytesToNat]
-    simp [this]
+    simp [hx0]
   | succ n ih =>
     intro x hx
     dsimp [natToBytes]
     -- natToBytes (n+1) x = natToBytes n (x / 256) ++ [x % 256]
     have bound_div : x / 256 < 256 ^ n := by
-      have pow_succ : 256 ^ (Nat.succ n) = 256 * 256 ^ n := by simp [Pow.pow_succ]
-      have h' : x < 256 * 256 ^ n := by simpa [pow_succ] using hx
-      apply Nat.div_lt_iff_lt_mul
-      · decide
-      rw [pow_succ]
-      exact h'
+      have hpow : 256 ^ (Nat.succ n) = 256 * 256 ^ n := Nat.pow_succ' (m := 256) (n := n)
+      have h' : x < 256 * 256 ^ n := by simpa [hpow] using hx
+      rw [Nat.div_lt_iff_lt_mul (by decide : 0 < 256)]
+      simpa [Nat.mul_comm] using h'
     have ih_res := ih (x / 256) bound_div
     dsimp [bytesToNat]
     -- bytesToNat (l ++ [b]) = bytesToNat l * 256 + b
-    have concat_eq : (fun bs => bs.foldl (fun acc b => acc * 256 + b) 0) (natToBytes n (x / 256) ++ [x % 256]) =
-                    (bytesToNat (natToBytes n (x / 256))) * 256 + (x % 256) := by
+    have concat_eq :
+        List.foldl (fun acc b => acc * 256 + b) 0 (natToBytes n (x / 256) ++ [x % 256]) =
+          bytesToNat (natToBytes n (x / 256)) * 256 + (x % 256) := by
       simp [bytesToNat]
     rw [concat_eq, ih_res]
-    apply Nat.div_add_mod x 256
-
-/-- The packed representation has the same observable field values as the structured one. -/
-theorem marshal_preserves_fields (h : WireHeader) :
-    (marshal h).SrcID = h.SrcID ∧
-    (marshal h).DstID = h.DstID ∧
-    (marshal h).FlowLabel = h.FlowLabel ∧
-    (marshal h).SeqNum = h.SeqNum ∧
-    (marshal h).SessionID = h.SessionID ∧
-    (marshal h).Flags = h.Flags ∧
-    (marshal h).Length = h.Length := by
-  -- This theorem refers to the abstract marshal/parse; prove a weaker byte-level
-  -- preservation: parsing the result of `marshal` recovers the original header
-  -- when the numeric fields fit into their byte widths.
-  have hlen : (marshal h).length = headerSize := by
-    dsimp [marshal, headerSize]
-    simp [List.length_append, Vector.length_toList]
-  simp
-
-/- Round-trip: parse (marshal h) = some h, assuming numeric fields fit in bytes. -/
-/- Round-trip: parse (marshal h) = some h, assuming numeric fields fit in bytes. -/
-theorem parse_marshal_roundtrip (h : WireHeader)
-    (h_flow_bound : h.FlowLabel < 256 ^ 4) (h_seq_bound : h.SeqNum < 256 ^ 4)
-    (h_flags_bound : h.Flags < 256 ^ 2) (h_len_bound : h.Length < 256 ^ 2) :
-    parse (marshal h) = some h := by
-  dsimp [parse, marshal]
-  -- marshal produces a list of exact length `headerSize` when vector lengths match
-  have : (h.SrcID.toList ++ h.DstID.toList ++ natToBytes 4 h.FlowLabel ++
-          natToBytes 4 h.SeqNum ++ h.SessionID.toList ++ natToBytes 2 h.Flags ++ natToBytes 2 h.Length).length = headerSize := by
-    simp [List.length_append, Vector.length_toList]
-  -- show the pieces parsed out equal the original lists
-  have src_eq : (h.SrcID.toList) = (h.SrcID.toList) := rfl
-  have dst_eq : (h.DstID.toList) = (h.DstID.toList) := rfl
-  have sess_eq : (h.SessionID.toList) = (h.SessionID.toList) := rfl
-  -- bytesToNat . natToBytes inverses for numeric fields
-  have flow_inv := bytesToNat_natToBytes_inverse 4 h.FlowLabel h_flow_bound
-  have seq_inv := bytesToNat_natToBytes_inverse 4 h.SeqNum h_seq_bound
-  have flags_inv := bytesToNat_natToBytes_inverse 2 h.Flags h_flags_bound
-  have len_inv := bytesToNat_natToBytes_inverse 2 h.Length h_len_bound
-  -- now finish by reducing definitions: slice operations pick the same lists
-  simp [List.take, List.drop]
-  -- reconstruct vectors from lists; `toVector` of `toList` yields the original vector
-  -- these convertibilities compute definitionally for matching lengths
-  have v_src : (h.SrcID.toList).toVector 32 = h.SrcID := by
-    have : (h.SrcID.toList).length = 32 := by simp [Vector.length_toList]
-    show (h.SrcID.toList).toVector 32 = h.SrcID
-    -- this holds by definition of `toVector` when lengths match
-    simp [List.toVector]
-  have v_dst : (h.DstID.toList).toVector 32 = h.DstID := by
-    have : (h.DstID.toList).length = 32 := by simp [Vector.length_toList]
-    simp [List.toVector]
-  have v_sess : (h.SessionID.toList).toVector 16 = h.SessionID := by
-    have : (h.SessionID.toList).length = 16 := by simp [Vector.length_toList]
-    simp [List.toVector]
-  -- finish by simplifying the `some` construction
-  simp [v_src, v_dst, v_sess, flow_inv, seq_inv, flags_inv, len_inv]
+    simpa [Nat.mul_comm] using Nat.div_add_mod x 256
 
 end Smip

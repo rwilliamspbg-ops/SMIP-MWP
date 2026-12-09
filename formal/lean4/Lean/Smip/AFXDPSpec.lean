@@ -43,7 +43,7 @@ theorem queueForWorker_zero (baseQueue : Nat) : queueForWorker baseQueue 0 = bas
 /-- Advancing to the next worker increments the assigned queue by one. -/
 theorem queueForWorker_succ (baseQueue worker : Nat) :
     queueForWorker baseQueue (worker + 1) = queueForWorker baseQueue worker + 1 := by
-  simp [queueForWorker, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
+  simp [queueForWorker, Nat.add_assoc]
 
 /-- Worker labels are stable and deterministic for a given worker index. -/
 theorem workerLabel_stable (worker : Nat) : workerLabel worker = s!"worker-{worker}" := by
@@ -65,7 +65,7 @@ def start (s : ForwarderState) : ForwarderState :=
   { s with running := true }
 
 /-- Stopping a forwarder marks it not running and clears active workers in the spec model. -/
-def stop (s : ForwarderState) : ForwarderState :=
+def stop (_s : ForwarderState) : ForwarderState :=
   { running := false, activeWorkers := 0 }
 
 /-- Stopping twice is the same as stopping once. -/
