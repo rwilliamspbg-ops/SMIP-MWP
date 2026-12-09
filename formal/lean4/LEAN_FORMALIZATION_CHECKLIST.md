@@ -47,6 +47,8 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/routing/router.go](../../internal/routing/router.go) policy priority/update invariants.
 	- Routing policy status: `lookupPolicyOrDefault_hit` and `lookupOrPredict_policy_correct` are in place.
 - [x] Formalize [internal/routing/router_enhanced.go](../../internal/routing/router_enhanced.go) additive wrapper behavior.
+- [x] Add [Lean/Smip/RoutingSecuritySpec.lean](Lean/Smip/RoutingSecuritySpec.lean) for route-action totality/determinism and snapshot congruence (`lookupRoute_total`, `lookupRoute_congr_table`, `resolve_congr`).
+- [x] Add flow invariants for path switching and sequence monotonicity (`switchPath_preserves_seq`, `advanceSeq_switchPath_commute`, `flowSequence_seq_eq`).
 
 ### Wire Format
 
@@ -55,6 +57,8 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) Marshal/Parse field extraction, strict-length rejection, and the full marshal/parse round-trip inverse (`Smip.WireSpec.parse_marshal_roundtrip`).
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) marshal length and fixed-size bounds.
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) zero-copy view/setter invariants.
+- [x] Add [Lean/Smip/WireSecuritySpec.lean](Lean/Smip/WireSecuritySpec.lean) for canonical 96-byte parse injectivity (`parse_injective_on_header_len`), exact-frame framing soundness (`parseFrame_length_sound`), and reserved-flag fail-closed validation (`parseValid_rejects_reserved_flags`).
+	- Model note: `Smip.WireSpec.Byte` is `Nat`, so the injectivity theorem carries `∀ x ∈ b, x < 256`; this is the uint8 canonicality condition guaranteed by the real byte type.
 
 ### Crypto
 
@@ -63,6 +67,8 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/crypto/hybrid.go](../../internal/crypto/hybrid.go) cache key derivation and lookup determinism.
 - [x] Formalize [kex.go](../../kex.go) session-secret derivation and length checks.
 - [x] Formalize [internal/crypto/handshake.go](../../internal/crypto/handshake.go) cleanup/state lifecycle behavior.
+- [x] Add [Lean/Smip/ReplaySpec.lean](Lean/Smip/ReplaySpec.lean) for sliding-window duplicate/floor rejection without mutation (`replay_window_rejects_duplicate`, `replay_window_rejects_out_of_window`) and sender nonce freshness (`send_nonce_never_reused`, `sendBatch_nodup`).
+- [x] Add [Lean/Smip/HandshakeSecuritySpec.lean](Lean/Smip/HandshakeSecuritySpec.lean) for fail-closed establishment (`established_requires_auth`, `fail_closed`) and the 3x pre-verification amplification bound (`pre_verification_amplification_bound`).
 
 ### AF_XDP
 
@@ -83,6 +89,7 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 ## Completion Notes
 
 - The Lean model now covers routing policy/default lookup, route-table parity, wire-header packing, crypto constants, cache determinism, handshake lifecycle/lengths, and AF_XDP lifecycle/shard/queue/buffer-reuse basics.
+- Abstract security models now cover canonical wire injectivity/frame framing/reserved flags, replay-window rejection and sender nonce freshness, handshake fail-closed establishment and pre-verification amplification, and routing action determinism/flow sequence preservation.
 - The sprint closed the remaining Lean and gate items: routing wrapper behavior, wire zero-copy invariants, Go-to-Lean conformance tests, and the release gate.
 - Validation performance: `lake build` completed successfully; targeted Go conformance packages passed in about 6.1s total, with `internal/datapath/afxdp` taking the longest at about 0.317s package time.
 
