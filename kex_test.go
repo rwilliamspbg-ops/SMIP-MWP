@@ -19,6 +19,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"golang.org/x/crypto/curve25519"
 )
 
 // TestHybridKeyExchangeRoundTrip is the minimum regression test for the
@@ -57,6 +59,60 @@ func TestHybridKeyExchangeRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(responderSecret, initiatorSecret) {
 		t.Fatalf("session secrets differ:\n responder = %x\n initiator = %x", responderSecret, initiatorSecret)
+	}
+}
+
+// TestHybridKeyExchangeIndependentDecapsulation independently decapsulates
+// the ML-KEM ciphertext carried in the responder message and recomputes the
+// session secret from the initiator's keys and the transcript. This catches a
+// responder that writes the shared secret into the ciphertext field or uses a
+// transcript different from the one reconstructed by the initiator.
+func TestHybridKeyExchangeIndependentDecapsulation(t *testing.T) {
+	initSeed := make([]byte, 32+64)
+	respSeed := make([]byte, 32+64)
+	for i := range initSeed {
+		initSeed[i] = byte(i*31 + 7)
+	}
+	for i := range respSeed {
+		respSeed[i] = byte(i*37 + 11)
+	}
+
+	initiator, err := NewHybridKEX(bytes.NewReader(initSeed))
+	if err != nil {
+		t.Fatalf("initiator NewHybridKEX: %v", err)
+	}
+	responder, err := NewHybridKEX(bytes.NewReader(respSeed))
+	if err != nil {
+		t.Fatalf("responder NewHybridKEX: %v", err)
+	}
+
+	initiatorPub := initiator.PublicKey()
+	msg, responderSecret, err := responder.Respond(initiatorPub)
+	if err != nil {
+		t.Fatalf("responder Respond: %v", err)
+	}
+	if len(msg.MLKEMCiphertext) != mlkem.CiphertextSize768 {
+		t.Fatalf("ML-KEM ciphertext length = %d, want %d", len(msg.MLKEMCiphertext), mlkem.CiphertextSize768)
+	}
+
+	// Decapsulate the wire ciphertext with the initiator's key, independently
+	// of the responder's encapsulation result.
+	decapsulated, err := initiator.mlkemKey.Decapsulate(msg.MLKEMCiphertext[:])
+	if err != nil {
+		t.Fatalf("independent decapsulation: %v", err)
+	}
+
+	x25519SS, err := curve25519.X25519(initiator.x25519Priv[:], responder.x25519Pub[:])
+	if err != nil {
+		t.Fatalf("independent X25519 DH: %v", err)
+	}
+	transcript := buildTranscript(initiatorPub[:32], responder.x25519Pub[:], initiatorPub[32:], msg.MLKEMCiphertext[:])
+	want, err := deriveSessionSecret(x25519SS, decapsulated, transcript)
+	if err != nil {
+		t.Fatalf("independent derivation: %v", err)
+	}
+	if !bytes.Equal(want, responderSecret) {
+		t.Fatalf("independent derivation mismatch:\n responder = %x\n independent = %x", responderSecret, want)
 	}
 }
 
