@@ -42,7 +42,7 @@ const MaxRetries = 3
 const (
 	x25519PubSize = 32
 	mlkemPubSize  = mlkem.EncapsulationKeySize768 // 1184 bytes
-	mlkemCtSize   = mlkem.CiphertextSize768        // 1088 bytes
+	mlkemCtSize   = mlkem.CiphertextSize768       // 1088 bytes
 )
 
 // HybridKEX holds ephemeral x25519 + ML-KEM-768 key material for one handshake.
@@ -66,7 +66,7 @@ func NewHybridKEX() (*HybridKEX, error) {
 		return nil, fmt.Errorf("kex: x25519 key gen: %w", err)
 	}
 	h.x25519Priv = x25519Priv
-	h.x25519Pub  = x25519Priv.PublicKey()
+	h.x25519Pub = x25519Priv.PublicKey()
 
 	// ML-KEM-768 keypair
 	key, err := mlkem.GenerateKey768()
@@ -95,8 +95,8 @@ func (h *HybridKEX) PublicKey() ([]byte, error) {
 //
 // responderMsg wire format: x25519_resp_pub (32) || mlkem_ciphertext (1088)
 func (h *HybridKEX) Respond(initiatorPub []byte) ([]byte, []byte, error) {
-	if len(initiatorPub) < x25519PubSize+mlkemPubSize {
-		return nil, nil, fmt.Errorf("kex: initiator pub too short: got %d, want %d",
+	if len(initiatorPub) != x25519PubSize+mlkemPubSize {
+		return nil, nil, fmt.Errorf("kex: initiator pub has invalid length: got %d, want %d",
 			len(initiatorPub), x25519PubSize+mlkemPubSize)
 	}
 
@@ -116,7 +116,7 @@ func (h *HybridKEX) Respond(initiatorPub []byte) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("kex: parse initiator mlkem pub: %w", err)
 	}
-	mlkemCiphertext, mlkemSS := initiatorMLKEMPub.Encapsulate()
+	mlkemSS, mlkemCiphertext := initiatorMLKEMPub.Encapsulate()
 
 	// Wire message: responder x25519 pub || mlkem ciphertext
 	msg := make([]byte, x25519PubSize+mlkemCtSize)
@@ -135,8 +135,8 @@ func (h *HybridKEX) Respond(initiatorPub []byte) ([]byte, []byte, error) {
 // It decapsulates the ML-KEM ciphertext, performs X25519 DH, and returns the
 // same 64-byte session secret produced by Respond.
 func (h *HybridKEX) Finish(responderMsg []byte) ([]byte, error) {
-	if len(responderMsg) < x25519PubSize+mlkemCtSize {
-		return nil, fmt.Errorf("kex: responder msg too short: got %d, want %d",
+	if len(responderMsg) != x25519PubSize+mlkemCtSize {
+		return nil, fmt.Errorf("kex: responder msg has invalid length: got %d, want %d",
 			len(responderMsg), x25519PubSize+mlkemCtSize)
 	}
 
@@ -183,7 +183,6 @@ func handshakeDeriveSecret(x25519SS, mlkemSS, transcript []byte) ([]byte, error)
 	out := hkdfExpand(prkCombined, info, 64)
 	return out, nil
 }
-
 
 // hkdfExpand computes HKDF-Expand(prk, info, length) via HMAC-SHA256 (RFC 5869 §2.3).
 func hkdfExpand(prk, info []byte, length int) []byte {
