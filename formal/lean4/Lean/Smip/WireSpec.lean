@@ -104,9 +104,9 @@ def parse (bs : List Byte) : Option WireHeader :=
     let dst := (bs.drop 32).take 32
     let flow := (bs.drop 64).take 4
     let seq := (bs.drop 68).take 8
-    let session := (bs.drop 72).take 16
-    let flags := (bs.drop 88).take 2
-    let len := (bs.drop 90).take 2
+    let session := (bs.drop 76).take 16
+    let flags := (bs.drop 92).take 2
+    let len := (bs.drop 94).take 2
     have hge : headerSize ≤ bs.length := by omega
     have h96 : 96 ≤ bs.length := by simpa [headerSize] using hge
     some {
@@ -198,5 +198,260 @@ theorem bytesToNat_natToBytes_inverse :
       simp [bytesToNat]
     rw [concat_eq, ih_res]
     simpa [Nat.mul_comm] using Nat.div_add_mod x 256
+
+
+/-- Helper: take a prefix of an append. -/
+private theorem smip_take_append_of_length {l₁ l₂ : List α} {n : Nat}
+    (h : n = l₁.length) : (l₁ ++ l₂).take n = l₁ := by
+  rw [h, List.take_append_length]
+
+/-- Helper: drop a prefix of an append. -/
+private theorem smip_drop_append_of_length {l₁ l₂ : List α} {n : Nat}
+    (h : n = l₁.length) : (l₁ ++ l₂).drop n = l₂ := by
+  rw [h, List.drop_append_length]
+
+/-- Helper: drop two consecutive prefixes from a right-associated append. -/
+private theorem smip_drop_append_length_add_right {l₁ l₂ l₃ : List α} {n m k : Nat}
+    (h₁ : n = l₁.length) (h₂ : m = l₂.length) (hsum : n + m = k) :
+    (l₁ ++ (l₂ ++ l₃)).drop k = l₃ := by
+  rw [show k = n + m by rw [hsum]]
+  have hdrop : (l₁ ++ (l₂ ++ l₃)).drop (n + m) =
+      ((l₁ ++ (l₂ ++ l₃)).drop n).drop m := by
+    rw [List.drop_drop]
+  rw [hdrop]
+  rw [smip_drop_append_of_length (l₁ := l₁) (l₂ := l₂ ++ l₃) h₁]
+  rw [smip_drop_append_of_length (l₁ := l₂) (l₂ := l₃) h₂]
+
+/-- `vecOfList` is the vector built from a list and its length proof. -/
+private theorem smip_vecOfList_eq {l : List α} {n : Nat} (h : l.length = n)
+    (v : Vector α n) (hl : v.toList = l) : Smip.vecOfList l n h = v := by
+  cases v with
+  | mk toArray size =>
+    simp only [Smip.vecOfList] at hl ⊢
+    subst l
+    simp
+
+theorem marshal_src (h : WireHeader) :
+    (marshal h).take 32 = h.SrcID.toList := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [smip_take_append_of_length (l₁ := h.SrcID.toList)
+    (l₂ := h.DstID.toList ++
+      (natToBytes 4 h.FlowLabel ++
+        (natToBytes 8 h.SeqNum ++
+          (h.SessionID.toList ++
+            (natToBytes 2 h.Flags ++ natToBytes 2 h.Length)))))
+    (n := 32) hsrc]
+
+theorem marshal_dst (h : WireHeader) :
+    ((marshal h).drop 32).take 32 = h.DstID.toList := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [smip_drop_append_of_length (l₁ := h.SrcID.toList)
+    (l₂ := h.DstID.toList ++
+      (natToBytes 4 h.FlowLabel ++
+        (natToBytes 8 h.SeqNum ++
+          (h.SessionID.toList ++
+            (natToBytes 2 h.Flags ++ natToBytes 2 h.Length)))))
+    (n := 32) hsrc]
+  rw [smip_take_append_of_length (l₁ := h.DstID.toList)
+    (l₂ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) hdst]
+
+theorem marshal_flow (h : WireHeader) :
+    ((marshal h).drop 64).take 4 = natToBytes 4 h.FlowLabel := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  have hflow : 4 = (natToBytes 4 h.FlowLabel).length := by
+    simp [natToBytes_length]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [smip_drop_append_length_add_right (l₁ := h.SrcID.toList) (l₂ := h.DstID.toList)
+    (l₃ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) (m := 32) (k := 64) hsrc hdst (by decide)]
+  rw [smip_take_append_of_length (l₁ := natToBytes 4 h.FlowLabel)
+    (l₂ := natToBytes 8 h.SeqNum ++
+      (h.SessionID.toList ++
+        (natToBytes 2 h.Flags ++ natToBytes 2 h.Length)))
+    (n := 4) hflow]
+
+theorem marshal_seq (h : WireHeader) :
+    ((marshal h).drop 68).take 8 = natToBytes 8 h.SeqNum := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  have hflow : 4 = (natToBytes 4 h.FlowLabel).length := by
+    simp [natToBytes_length]
+  have hseq : 8 = (natToBytes 8 h.SeqNum).length := by
+    simp [natToBytes_length]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [show 68 = 64 + 4 by decide]
+  rw [← List.drop_drop]
+  rw [smip_drop_append_length_add_right (l₁ := h.SrcID.toList) (l₂ := h.DstID.toList)
+    (l₃ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) (m := 32) (k := 64) hsrc hdst (by decide)]
+  rw [smip_drop_append_of_length (l₁ := natToBytes 4 h.FlowLabel)
+    (l₂ := natToBytes 8 h.SeqNum ++
+      (h.SessionID.toList ++
+        (natToBytes 2 h.Flags ++ natToBytes 2 h.Length)))
+    (n := 4) hflow]
+  rw [smip_take_append_of_length (l₁ := natToBytes 8 h.SeqNum)
+    (l₂ := h.SessionID.toList ++
+      (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))
+    (n := 8) hseq]
+
+theorem marshal_session (h : WireHeader) :
+    ((marshal h).drop 76).take 16 = h.SessionID.toList := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  have hflow : 4 = (natToBytes 4 h.FlowLabel).length := by
+    simp [natToBytes_length]
+  have hseq : 8 = (natToBytes 8 h.SeqNum).length := by
+    simp [natToBytes_length]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [show 76 = 64 + 12 by decide]
+  rw [← List.drop_drop]
+  rw [smip_drop_append_length_add_right (l₁ := h.SrcID.toList) (l₂ := h.DstID.toList)
+    (l₃ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) (m := 32) (k := 64) hsrc hdst (by decide)]
+  rw [smip_drop_append_length_add_right
+    (l₁ := natToBytes 4 h.FlowLabel)
+    (l₂ := natToBytes 8 h.SeqNum)
+    (l₃ := h.SessionID.toList ++
+      (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))
+    (n := 4) (m := 8) (k := 12) hflow hseq (by decide)]
+  rw [smip_take_append_of_length (l₁ := h.SessionID.toList)
+    (l₂ := natToBytes 2 h.Flags ++ natToBytes 2 h.Length)
+    (n := 16) (by simp [Vector.length_toList])]
+
+theorem marshal_flags (h : WireHeader) :
+    ((marshal h).drop 92).take 2 = natToBytes 2 h.Flags := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  have hflow : 4 = (natToBytes 4 h.FlowLabel).length := by
+    simp [natToBytes_length]
+  have hseq : 8 = (natToBytes 8 h.SeqNum).length := by
+    simp [natToBytes_length]
+  have hsess : 16 = h.SessionID.toList.length := by simp [Vector.length_toList]
+  have hflags : 2 = (natToBytes 2 h.Flags).length := by
+    simp [natToBytes_length]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [show 92 = 76 + 16 by decide]
+  rw [← List.drop_drop]
+  rw [show 76 = 64 + 12 by decide]
+  rw [← List.drop_drop]
+  rw [smip_drop_append_length_add_right (l₁ := h.SrcID.toList) (l₂ := h.DstID.toList)
+    (l₃ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) (m := 32) (k := 64) hsrc hdst (by decide)]
+  rw [smip_drop_append_length_add_right
+    (l₁ := natToBytes 4 h.FlowLabel)
+    (l₂ := natToBytes 8 h.SeqNum)
+    (l₃ := h.SessionID.toList ++
+      (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))
+    (n := 4) (m := 8) (k := 12) hflow hseq (by decide)]
+  rw [smip_drop_append_of_length (l₁ := h.SessionID.toList)
+    (l₂ := natToBytes 2 h.Flags ++ natToBytes 2 h.Length)
+    (n := 16) hsess]
+  rw [smip_take_append_of_length (l₁ := natToBytes 2 h.Flags)
+    (l₂ := natToBytes 2 h.Length)
+    (n := 2) hflags]
+
+theorem marshal_len (h : WireHeader) :
+    ((marshal h).drop 94).take 2 = natToBytes 2 h.Length := by
+  have hsrc : 32 = h.SrcID.toList.length := by simp [Vector.length_toList]
+  have hdst : 32 = h.DstID.toList.length := by simp [Vector.length_toList]
+  have hflow : 4 = (natToBytes 4 h.FlowLabel).length := by
+    simp [natToBytes_length]
+  have hseq : 8 = (natToBytes 8 h.SeqNum).length := by
+    simp [natToBytes_length]
+  have hsess : 16 = h.SessionID.toList.length := by simp [Vector.length_toList]
+  have hflags : 2 = (natToBytes 2 h.Flags).length := by
+    simp [natToBytes_length]
+  rw [marshal]
+  simp only [List.append_assoc]
+  rw [show 94 = 92 + 2 by decide]
+  rw [← List.drop_drop]
+  rw [show 92 = 76 + 16 by decide]
+  rw [← List.drop_drop]
+  rw [show 76 = 64 + 12 by decide]
+  rw [← List.drop_drop]
+  rw [smip_drop_append_length_add_right (l₁ := h.SrcID.toList) (l₂ := h.DstID.toList)
+    (l₃ := natToBytes 4 h.FlowLabel ++
+      (natToBytes 8 h.SeqNum ++
+        (h.SessionID.toList ++
+          (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))))
+    (n := 32) (m := 32) (k := 64) hsrc hdst (by decide)]
+  rw [smip_drop_append_length_add_right
+    (l₁ := natToBytes 4 h.FlowLabel)
+    (l₂ := natToBytes 8 h.SeqNum)
+    (l₃ := h.SessionID.toList ++
+      (natToBytes 2 h.Flags ++ natToBytes 2 h.Length))
+    (n := 4) (m := 8) (k := 12) hflow hseq (by decide)]
+  rw [smip_drop_append_of_length (l₁ := h.SessionID.toList)
+    (l₂ := natToBytes 2 h.Flags ++ natToBytes 2 h.Length)
+    (n := 16) hsess]
+  rw [smip_drop_append_of_length (l₁ := natToBytes 2 h.Flags)
+    (l₂ := natToBytes 2 h.Length)
+    (n := 2) hflags]
+  simpa [natToBytes_length] using
+    (List.take_length (l := natToBytes 2 h.Length))
+
+
+/-- Round-trip: parsing a marshaled header recovers the header when every
+    numeric field fits its declared width. -/
+theorem parse_marshal_roundtrip (h : WireHeader)
+    (h_flow_bound : h.FlowLabel < 256 ^ 4)
+    (h_seq_bound : h.SeqNum < 256 ^ 8)
+    (h_flags_bound : h.Flags < 256 ^ 2)
+    (h_len_bound : h.Length < 256 ^ 2) :
+    parse (marshal h) = some h := by
+  have hsrc := marshal_src h
+  have hdst := marshal_dst h
+  have hflow := marshal_flow h
+  have hseq := marshal_seq h
+  have hsess := marshal_session h
+  have hflags := marshal_flags h
+  have hlen := marshal_len h
+  have hsrc' : List.take 32 (marshal h) = h.SrcID.toList := hsrc
+  have hdst' : List.take 32 (List.drop 32 (marshal h)) = h.DstID.toList := hdst
+  have hflow' : List.take 4 (List.drop 64 (marshal h)) = natToBytes 4 h.FlowLabel := hflow
+  have hseq' : List.take 8 (List.drop 68 (marshal h)) = natToBytes 8 h.SeqNum := hseq
+  have hsess' : List.take 16 (List.drop 76 (marshal h)) = h.SessionID.toList := hsess
+  have hflags' : List.take 2 (List.drop 92 (marshal h)) = natToBytes 2 h.Flags := hflags
+  have hlen' : List.take 2 (List.drop 94 (marshal h)) = natToBytes 2 h.Length := hlen
+  have hsrcv : vecOfList h.SrcID.toList 32 (by simp [Vector.length_toList]) = h.SrcID :=
+    smip_vecOfList_eq (by simp [Vector.length_toList]) h.SrcID rfl
+  have hdstv : vecOfList h.DstID.toList 32 (by simp [Vector.length_toList]) = h.DstID :=
+    smip_vecOfList_eq (by simp [Vector.length_toList]) h.DstID rfl
+  have hsessv : vecOfList h.SessionID.toList 16 (by simp [Vector.length_toList]) = h.SessionID :=
+    smip_vecOfList_eq (by simp [Vector.length_toList]) h.SessionID rfl
+  have hflow_inv := bytesToNat_natToBytes_inverse 4 h.FlowLabel h_flow_bound
+  have hseq_inv := bytesToNat_natToBytes_inverse 8 h.SeqNum h_seq_bound
+  have hflags_inv := bytesToNat_natToBytes_inverse 2 h.Flags h_flags_bound
+  have hlen_inv := bytesToNat_natToBytes_inverse 2 h.Length h_len_bound
+  dsimp [parse]
+  simp only [marshal_length h]
+  simp [hsrc', hdst', hflow', hseq', hsess', hflags', hlen',
+    hsrcv, hdstv, hsessv, hflow_inv, hseq_inv, hflags_inv, hlen_inv]
 
 end Smip
