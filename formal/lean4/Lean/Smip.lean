@@ -6,3 +6,7 @@ import Smip.Phase3
 import Smip.RouterModel
 import Smip.RoutingSpec
 import Smip.WireSpec
+import Smip.WireSecuritySpec
+import Smip.ReplaySpec
+import Smip.HandshakeSecuritySpec
+import Smip.RoutingSecuritySpec
