@@ -55,6 +55,11 @@ type HybridKeyExchange struct {
 }
 
 // NewHybridKEX generates a fresh x25519 + ML-KEM-768 ephemeral keypair.
+//
+// rng supplies the seeds for both key generations: 32 bytes for the X25519
+// scalar followed by the 64-byte ML-KEM-768 seed (d || z). A nil rng defaults
+// to crypto/rand. Deriving both keys from the same reader ensures a
+// deterministic or failure-injecting reader covers the entire hybrid keypair.
 func NewHybridKEX(rng io.Reader) (*HybridKeyExchange, error) {
 	if rng == nil {
 		rng = rand.Reader
@@ -70,7 +75,11 @@ func NewHybridKEX(rng io.Reader) (*HybridKeyExchange, error) {
 	}
 	copy(h.x25519Pub[:], pub)
 
-	key, err := mlkem.GenerateKey768()
+	var mlkemSeed [64]byte
+	if _, err := io.ReadFull(rng, mlkemSeed[:]); err != nil {
+		return nil, fmt.Errorf("kex: mlkem key gen: %w", err)
+	}
+	key, err := mlkem.NewDecapsulationKey768(mlkemSeed[:])
 	if err != nil {
 		return nil, fmt.Errorf("kex: mlkem key gen: %w", err)
 	}
@@ -94,7 +103,7 @@ func (h *HybridKeyExchange) PublicKey() []byte {
 // x25519 public key (32 bytes) plus the ML-KEM-768 ciphertext (1088 bytes).
 // Total wire size: 1120 bytes.
 type ResponderMessage struct {
-	X25519Pub      [32]byte
+	X25519Pub       [32]byte
 	MLKEMCiphertext [mlkem.CiphertextSize768]byte
 }
 
@@ -110,8 +119,8 @@ func (m *ResponderMessage) Bytes() []byte {
 // It encapsulates against the initiator's ML-KEM public key, performs X25519 DH,
 // and returns the responder's wire message together with the derived 64-byte session secret.
 func (h *HybridKeyExchange) Respond(initiatorPub []byte) (*ResponderMessage, []byte, error) {
-	if len(initiatorPub) < 32+mlkem.EncapsulationKeySize768 {
-		return nil, nil, fmt.Errorf("kex: initiator public key too short: got %d, want %d",
+	if len(initiatorPub) != 32+mlkem.EncapsulationKeySize768 {
+		return nil, nil, fmt.Errorf("kex: initiator public key has invalid length: got %d, want %d",
 			len(initiatorPub), 32+mlkem.EncapsulationKeySize768)
 	}
 
@@ -129,7 +138,7 @@ func (h *HybridKeyExchange) Respond(initiatorPub []byte) (*ResponderMessage, []b
 	if err != nil {
 		return nil, nil, fmt.Errorf("kex: parse initiator mlkem public key: %w", err)
 	}
-	mlkemCiphertext, mlkemSS := initiatorMLKEMPub.Encapsulate()
+	mlkemSS, mlkemCiphertext := initiatorMLKEMPub.Encapsulate()
 
 	msg := &ResponderMessage{}
 	copy(msg.X25519Pub[:], h.x25519Pub[:])
@@ -149,8 +158,8 @@ func (h *HybridKeyExchange) Respond(initiatorPub []byte) (*ResponderMessage, []b
 // It decapsulates the ML-KEM ciphertext, performs X25519 DH, and returns
 // the same 64-byte session secret that Respond produced.
 func (h *HybridKeyExchange) Finish(responderMsg []byte) ([]byte, error) {
-	if len(responderMsg) < 32+mlkem.CiphertextSize768 {
-		return nil, fmt.Errorf("kex: responder message too short: got %d, want %d",
+	if len(responderMsg) != 32+mlkem.CiphertextSize768 {
+		return nil, fmt.Errorf("kex: responder message has invalid length: got %d, want %d",
 			len(responderMsg), 32+mlkem.CiphertextSize768)
 	}
 
@@ -190,7 +199,9 @@ func buildTranscript(x25519InitPub, x25519RespPub, mlkemInitPub, mlkemCiphertext
 	return h.Sum(nil)
 }
 
-// deriveSessionSecret combines classical and PQC shared secrets via two-stage HKDF.
+// deriveSessionSecret combines classical and PQC shared secrets using the
+// documented HKDF schedule: three HKDF-Extract operations followed by one
+// HKDF-Expand.
 //
 //	prk_classical  = HKDF-Extract(transcript, x25519_ss)
 //	prk_pqc        = HKDF-Extract(transcript, mlkem_ss)
@@ -203,7 +214,7 @@ func deriveSessionSecret(x25519SS, mlkemSS, transcript []byte) ([]byte, error) {
 	combined := append(prkClassical, prkPQC...)
 	prkCombined := hkdfExtract(sha256.New, transcript, combined)
 
-	r := hkdf.New(sha256.New, prkCombined, transcript, []byte("smip-mwp-kex-v1"))
+	r := hkdf.Expand(sha256.New, prkCombined, []byte("smip-mwp-kex-v1"))
 	sessionSecret := make([]byte, 64)
 	if _, err := io.ReadFull(r, sessionSecret); err != nil {
 		return nil, fmt.Errorf("kex: session secret expand: %w", err)
@@ -213,8 +224,5 @@ func deriveSessionSecret(x25519SS, mlkemSS, transcript []byte) ([]byte, error) {
 
 // hkdfExtract is HKDF-Extract(salt, ikm) → prk.
 func hkdfExtract(h func() hash.Hash, salt, ikm []byte) []byte {
-	r := hkdf.New(h, ikm, salt, nil)
-	prk := make([]byte, sha256.Size)
-	_, _ = io.ReadFull(r, prk)
-	return prk
+	return hkdf.Extract(h, ikm, salt)
 }
