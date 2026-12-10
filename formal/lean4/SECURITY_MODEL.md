@@ -22,6 +22,11 @@ cryptographic implementation or the Go control plane's concurrency.
   clearing the ledger while preserving the counter (so old nonces cannot be
   reissued). Cross-epoch uniqueness after a real rekey remains an operational
   key-rotation/new-session assumption.
+- `Smip.ReplayBitmapSpec`: models the Go two-word bitmap as a 128-bit `Nat`
+  and proves per-step correspondence with `Smip.ReplaySpec` for high, in-window,
+  below-floor, duplicate, zero-value, and init cases. `goSteps_recvSteps_corresp`
+  proves the boolean sequence and final `CorrespFull` for arbitrary finite
+  packet sequences.
 - `Smip.HandshakeSecuritySpec`: fail-closed establishment requiring both
   authentication and transcript verification, the per-step 3x pre-verification
   bound, and a trace-level cumulative bound
@@ -44,11 +49,16 @@ cryptographic implementation or the Go control plane's concurrency.
   key-rotation/new-session assumption. The batch theorem proves pairwise
   uniqueness within one batch. `IncrementSeqCounter` is a send-side allocator,
   not a receive replay check.
-- A formal proof that the Go bitmap `ReplayWindow` exactly matches
-  `Smip.ReplaySpec`; Go tests include a reference-model differential test.
+- A direct formalization of the Go source (as opposed to the modeled 128-bit
+  `Nat` bitmap) and the unauthenticated `goRecv` path; the model covers the
+  authenticated `goStep` path, finite sequences, and zero-value/init behavior.
+  Go tests include a reference-model differential test.
 - Default `NewHybridSession` remains unprotected and lock-free. Replay
   protection is opt-in; production receive paths must use
   `NewHybridSessionWithReplay` / `WithReplayWindow`.
+- The bitmap model is a 128-bit `Nat` abstraction of Go's two `uint64`
+  words; the concrete size-4 Go test is not separately instantiated, and the
+  unauthenticated `goRecv` path has no correspondence theorem.
 
 ## Go runtime follow-up (implemented, not Lean-proved)
 
@@ -72,9 +82,10 @@ cryptographic implementation or the Go control plane's concurrency.
 - Tests cover window bounds, duplicates, below-floor rejection, pruning,
   bitmap shift boundaries, the reference-model differential test, default
   behavior preservation, and an AF_XDP-style receive path.
-- Residual gaps: global nonce uniqueness across rekeys, formal bitmap
-  equivalence to `Smip.ReplaySpec`, and the unchanged unsynchronized
-  `Encrypt` path when a replay window is configured.
+- Residual gaps: global nonce uniqueness across rekeys, a direct formal
+  proof from the Go source (the Lean model covers the authenticated bitmap
+  algorithm), and the unchanged unsynchronized `Encrypt` path when a replay
+  window is configured.
 
 ## Verification gates
 
