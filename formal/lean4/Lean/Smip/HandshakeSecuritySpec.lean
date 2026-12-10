@@ -361,7 +361,7 @@ theorem pre_verification_trace_bound_aux (s : ResponderState)
   induction responses generalizing s hcookie hinit with
   | nil =>
       intro h
-      simpa [runPreVerification] using hinit
+      simpa [runPreVerification, preVerificationBudget] using hinit
   | cons response responses ih =>
       intro h
       simp only [PreVerificationTraceValid] at h
