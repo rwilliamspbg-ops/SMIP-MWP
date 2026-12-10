@@ -94,7 +94,7 @@ func (h *HybridKeyExchange) PublicKey() []byte {
 // x25519 public key (32 bytes) plus the ML-KEM-768 ciphertext (1088 bytes).
 // Total wire size: 1120 bytes.
 type ResponderMessage struct {
-	X25519Pub      [32]byte
+	X25519Pub       [32]byte
 	MLKEMCiphertext [mlkem.CiphertextSize768]byte
 }
 

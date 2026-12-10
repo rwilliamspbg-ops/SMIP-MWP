@@ -43,7 +43,6 @@ const MaxSequenceNumber uint64 = (1 << 48) - 1
 // MaxSequenceNumber. The caller must rekey before sending further packets.
 var ErrSessionExhausted = errors.New("crypto: session sequence counter exhausted; rekey required")
 
-
 const (
 	// TagSize is the AEAD authentication tag length in bytes.
 	TagSize = 16

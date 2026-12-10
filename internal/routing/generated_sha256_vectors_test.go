@@ -9,7 +9,10 @@ import (
 )
 
 func TestGeneratedSha256Vectors(t *testing.T) {
-	var cases = []struct{srcHex,dstHex,flow string; want uint32}{
+	var cases = []struct {
+		srcHex, dstHex, flow string
+		want                 uint32
+	}{
 		{"0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000000", "0", 391228434},
 		{"0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000000", "1", 729325880},
 		{"0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000000", "42", 2255931460},
@@ -32,7 +35,9 @@ func TestGeneratedSha256Vectors(t *testing.T) {
 		var flow32 uint32
 		{
 			// naive parse without error handling for speed in generated test
-			for j:=0;j<4;j++{b[j]=0} // ensure zeroed
+			for j := 0; j < 4; j++ {
+				b[j] = 0
+			} // ensure zeroed
 			// use binary.BigEndian.PutUint32 after conversion below
 		}
 
@@ -46,14 +51,23 @@ func TestGeneratedSha256Vectors(t *testing.T) {
 		want := uint32(0) // placeholder overwritten below
 		// Compare against expected value from table
 		switch i {
-		case 0: want = uint32(391228434)
-		case 1: want = uint32(729325880)
-		case 2: want = uint32(2255931460)
-		case 3: want = uint32(2360848763)
-		case 4: want = uint32(2868280020)
-		case 5: want = uint32(1988675810)
-		default: t.Fatalf("unexpected case idx %d", i)
+		case 0:
+			want = uint32(391228434)
+		case 1:
+			want = uint32(729325880)
+		case 2:
+			want = uint32(2255931460)
+		case 3:
+			want = uint32(2360848763)
+		case 4:
+			want = uint32(2868280020)
+		case 5:
+			want = uint32(1988675810)
+		default:
+			t.Fatalf("unexpected case idx %d", i)
 		}
-		if got != want { t.Fatalf("vector %d mismatch: got=%d want=%d", i, got, want) }
+		if got != want {
+			t.Fatalf("vector %d mismatch: got=%d want=%d", i, got, want)
+		}
 	}
 }

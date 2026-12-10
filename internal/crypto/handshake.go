@@ -42,7 +42,7 @@ const MaxRetries = 3
 const (
 	x25519PubSize = 32
 	mlkemPubSize  = mlkem.EncapsulationKeySize768 // 1184 bytes
-	mlkemCtSize   = mlkem.CiphertextSize768        // 1088 bytes
+	mlkemCtSize   = mlkem.CiphertextSize768       // 1088 bytes
 )
 
 // HybridKEX holds ephemeral x25519 + ML-KEM-768 key material for one handshake.
@@ -66,7 +66,7 @@ func NewHybridKEX() (*HybridKEX, error) {
 		return nil, fmt.Errorf("kex: x25519 key gen: %w", err)
 	}
 	h.x25519Priv = x25519Priv
-	h.x25519Pub  = x25519Priv.PublicKey()
+	h.x25519Pub = x25519Priv.PublicKey()
 
 	// ML-KEM-768 keypair
 	key, err := mlkem.GenerateKey768()
@@ -183,7 +183,6 @@ func handshakeDeriveSecret(x25519SS, mlkemSS, transcript []byte) ([]byte, error)
 	out := hkdfExpand(prkCombined, info, 64)
 	return out, nil
 }
-
 
 // hkdfExpand computes HKDF-Expand(prk, info, length) via HMAC-SHA256 (RFC 5869 §2.3).
 func hkdfExpand(prk, info []byte, length int) []byte {
