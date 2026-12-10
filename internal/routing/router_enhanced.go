@@ -6,6 +6,7 @@ package routing
 
 import (
 	"bytes"
+	"sync"
 )
 
 // LPMEntry represents a longest-prefix-match entry for routing
@@ -21,6 +22,10 @@ type LPMEntry struct {
 type EnhancedTable struct {
 	base       *Table
 	lpmEntries []LPMEntry
+
+	// mu protects lpmEntries. AddLPMRoute takes the write lock and LookupLPM
+	// takes the read lock so concurrent additions/lookups are safe.
+	mu sync.RWMutex
 }
 
 func NewEnhancedTable(base *Table) *EnhancedTable {
@@ -39,6 +44,8 @@ func (t *EnhancedTable) AddLPMRoute(prefix []byte, prefixLen uint8, nextHopID [3
 	if t == nil {
 		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	entry := LPMEntry{Prefix: append([]byte(nil), prefix...), PrefixLen: prefixLen, NextHopID: nextHopID, Metric: metric}
 	t.lpmEntries = append(t.lpmEntries, entry)
 }
@@ -48,6 +55,8 @@ func (t *EnhancedTable) LookupLPM(dstID [32]byte) ([32]byte, int, bool) {
 	if t == nil {
 		return [32]byte{}, 0, false
 	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	bestLen := -1
 	var best [32]byte
 	for _, entry := range t.lpmEntries {
