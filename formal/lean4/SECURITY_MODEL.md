@@ -1,0 +1,71 @@
+# SMIP-MWP Lean Security Model Scope
+
+This document tracks what the abstract Lean models prove and what they do not.
+The models are specification/protocol models, not proofs about a concrete
+cryptographic implementation or the Go control plane's concurrency.
+
+## Covered by the current Lean models
+
+- `Smip.WireSpec`: header layout, fixed marshal length, strict 96-byte parsing,
+  and the full marshal/parse round-trip under per-field width bounds. `Byte` is
+  `Fin 256`, so the type itself enforces canonical `uint8` values.
+- `Smip.WireSecuritySpec`: exact-frame framing soundness, truncated/mismatched
+  frame rejection, reserved-flag fail-closed validation, and parse injectivity
+  for fixed-length canonical buffers. The injectivity theorems carry no
+  `∀ x ∈ b, x < 256` hypotheses; the `Byte = Fin 256` type supplies that
+  invariant directly (`parse_injective_of_fixed_length`,
+  `parse_injective_on_header_len`).
+- `Smip.ReplaySpec`: abstract sliding-window duplicate/floor rejection without
+  state mutation, sender nonce freshness, and batch nonce uniqueness.
+- `Smip.HandshakeSecuritySpec`: fail-closed establishment requiring both
+  authentication and transcript verification, the per-step 3x pre-verification
+  bound, and a trace-level cumulative bound
+  (`pre_verification_amplification_trace_bound`,
+  `responderTrace_bound_until_validation`). The post-validation exception is
+  explicit: after cookie validation, a larger response is legal
+  (`responderTrace_post_validation_can_exceed_bound`,
+  `responderTrace_post_validation_valid`).
+- `Smip.RoutingSecuritySpec`: route-action totality/determinism/snapshot
+  congruence and path-switch/sequence preservation.
+
+## Not proved / out of scope
+
+- Concrete ML-KEM, X25519, HKDF, or AEAD security; those are represented by
+  abstract states/`Bool` verification results.
+- Go control-plane concurrency, linearizability, or scheduler behavior.
+- Global nonce uniqueness across batches/rekeys; the current batch theorem
+  proves pairwise uniqueness within one batch. `IncrementSeqCounter` is a
+  send-side allocator, not a receive replay check.
+- A formal proof that the Go bitmap `ReplayWindow` exactly matches
+  `Smip.ReplaySpec`; Go tests include a reference-model differential test.
+- Default `NewHybridSession` remains unprotected and lock-free. Replay
+  protection is opt-in; production receive paths must use
+  `NewHybridSessionWithReplay` / `WithReplayWindow`.
+
+## Go runtime follow-up (implemented, not Lean-proved)
+
+- `internal/crypto/replay.go` provides a bitmap sliding window with
+  duplicate/old-sequence rejection without mutation, pruning on jumps,
+  zero-value/default handling, and reset.
+- `internal/crypto/hybrid.go` adds an opt-in replay path:
+  `NewHybridSessionWithReplay`/`WithReplayWindow`, with
+  `DecryptInPlace` authenticating a scratch copy and checking the window after
+  AEAD success, leaving the caller buffer/window unchanged on rejection.
+  The default path keeps the previous zero-copy behavior.
+- `internal/crypto/handshake.go` hardens `IncrementSeqCounter` to enforce the
+  max sequence and check duplicates before mutating the counter/ledger,
+  returning 0 on error.
+- Tests cover window bounds, duplicates, below-floor rejection, pruning,
+  bitmap shift boundaries, the reference-model differential test, default
+  behavior preservation, and an AF_XDP-style receive path.
+- Residual gaps: global nonce uniqueness across rekeys, formal bitmap
+  equivalence to `Smip.ReplaySpec`, and the unchanged unsynchronized
+  `Encrypt` path when a replay window is configured.
+
+## Verification gates
+
+- `lake build Smip` must pass with no `sorry`, `admit`, or `axiom`.
+- `#print axioms` on security theorems should show only standard axioms
+  (`propext`, `Classical.choice`, `Quot.sound`), not `sorryAx` or custom axioms.
+- Targeted Go conformance packages must pass:
+  `go test ./internal/routing ./internal/wire ./internal/crypto ./internal/datapath/afxdp -count=1`.

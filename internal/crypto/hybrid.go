@@ -43,7 +43,6 @@ const MaxSequenceNumber uint64 = (1 << 48) - 1
 // MaxSequenceNumber. The caller must rekey before sending further packets.
 var ErrSessionExhausted = errors.New("crypto: session sequence counter exhausted; rekey required")
 
-
 const (
 	// TagSize is the AEAD authentication tag length in bytes.
 	TagSize = 16
@@ -344,17 +343,71 @@ func PrederiveSession(combinedSecret, sessionInfo []byte) error {
 
 // HybridSession holds the symmetric AEAD state derived from a hybrid KEX.
 // One HybridSession exists per sovereign tunnel; it is NOT safe for concurrent use
-// without external locking.
+// without external locking. When a replay window is configured (see
+// WithReplayWindow), DecryptInPlace guards the window with an internal mutex so
+// the opted-in receive path is safe for concurrent callers; the default path
+// retains the previous zero-copy behavior and race characteristics.
 type HybridSession struct {
 	aead      cipher.AEAD
 	nonceBase [NonceSize]byte // randomised per-session; XOR'd with seq counter
 	seqMask   uint64          // extra entropy mixed into nonce
 	nonceBuf  [NonceSize]byte // reusable nonce buffer for hot-path calls
+
+	// replay, when non-nil, enforces a receiver-side sliding window on seq.
+	// It is nil by default, which keeps NewHybridSession allocation- and
+	// lock-free on the zero-copy hot path.
+	replay        *ReplayWindow
+	replayMu      sync.Mutex
+	replayScratch []byte // reused scratch buffer for the replay-enabled path
+}
+
+// SessionOption configures a HybridSession at construction time.
+type SessionOption func(*HybridSession)
+
+// WithReplayWindow installs a receiver-side sliding replay window that retains
+// the most recent windowSize sequence numbers. The window is applied by
+// DecryptInPlace/Decrypt: duplicates and below-floor sequence numbers are
+// rejected with ErrReplayDetected and do not advance the window.
+//
+// This is the production opt-in for the AF_XDP receive path: construct the
+// session with NewHybridSessionWithReplay (or NewHybridSessionWithOptions and
+// WithReplayWindow) and pass it as afxdp.Session.CryptoState. Without this
+// option, NewHybridSession has no replay state and preserves the previous
+// behavior, including accepting duplicate sequence numbers.
+func WithReplayWindow(windowSize uint64) SessionOption {
+	return func(s *HybridSession) {
+		s.replay = NewReplayWindowSize(windowSize)
+	}
 }
 
 // NewHybridSession derives a session from combinedSecret (output of hybrid KEX HKDF)
 // and sessionInfo (e.g. SrcID || DstID || FlowLabel for domain separation).
+//
+// No replay protection is installed by default. Use
+// NewHybridSessionWithReplay when the receive path must reject replays.
 func NewHybridSession(combinedSecret, sessionInfo []byte) (*HybridSession, error) {
+	return newHybridSession(combinedSecret, sessionInfo)
+}
+
+// NewHybridSessionWithOptions derives a session and applies the supplied options.
+func NewHybridSessionWithOptions(combinedSecret, sessionInfo []byte, opts ...SessionOption) (*HybridSession, error) {
+	s, err := newHybridSession(combinedSecret, sessionInfo)
+	if err != nil {
+		return nil, err
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
+}
+
+// NewHybridSessionWithReplay derives a session with a receiver-side replay
+// window of windowSize sequence numbers. See WithReplayWindow.
+func NewHybridSessionWithReplay(combinedSecret, sessionInfo []byte, windowSize uint64) (*HybridSession, error) {
+	return NewHybridSessionWithOptions(combinedSecret, sessionInfo, WithReplayWindow(windowSize))
+}
+
+func newHybridSession(combinedSecret, sessionInfo []byte) (*HybridSession, error) {
 	// First check small cache to avoid re-running HKDF for identical inputs.
 	cacheKey := deriveCacheKey(combinedSecret, sessionInfo)
 	if e, ok := hkdfCache.Get(cacheKey); ok {
@@ -516,16 +569,52 @@ func (s *HybridSession) EncryptTo(dst, plaintext []byte, seq uint64) ([]byte, er
 }
 
 // DecryptInPlace decrypts and authenticates in-place (removes tag, returns plaintext slice).
+// When a replay window was configured at construction (NewHybridSessionWithReplay),
+// sequence numbers are checked against that window after authentication succeeds;
+// duplicates and below-floor packets return ErrReplayDetected and leave the window
+// unchanged. The caller's buffer is left intact on a replay rejection. With the
+// default NewHybridSession (no window) the behavior and zero-copy path are unchanged.
 func (s *HybridSession) DecryptInPlace(payload []byte, seq uint64) ([]byte, error) {
 	if len(payload) < TagSize {
 		return nil, ErrCiphertextTooShort
 	}
+	if s.replay == nil {
+		// Zero-copy hot path: unchanged when no replay window is configured.
+		nonce := s.buildNonce(seq)
+		plaintext, err := s.aead.Open(payload[:0], nonce, payload, aadFromSeq(seq))
+		if err != nil {
+			return nil, ErrAuthenticationFailed
+		}
+		return plaintext, nil
+	}
+
+	// Replay-enabled path: authenticate a scratch copy so a rejected packet
+	// cannot overwrite the caller's buffer, and only advance the window after
+	// the AEAD tag (which binds seq via AAD) verifies. An unauthenticated
+	// packet therefore never mutates the window, matching the Lean model.
+	s.replayMu.Lock()
+	defer s.replayMu.Unlock()
+
+	scratch := s.replayScratch
+	if cap(scratch) < len(payload) {
+		scratch = make([]byte, len(payload))
+		s.replayScratch = scratch
+	} else {
+		scratch = scratch[:len(payload)]
+	}
+	copy(scratch, payload)
+
 	nonce := s.buildNonce(seq)
-	plaintext, err := s.aead.Open(payload[:0], nonce, payload, aadFromSeq(seq))
+	plaintext, err := s.aead.Open(scratch[:0], nonce, scratch, aadFromSeq(seq))
 	if err != nil {
 		return nil, ErrAuthenticationFailed
 	}
-	return plaintext, nil
+	if !s.replay.Accept(seq) {
+		return nil, ErrReplayDetected
+	}
+	// Copy back so the in-place contract holds for UMEM/zero-copy callers.
+	copy(payload[:len(plaintext)], plaintext)
+	return payload[:len(plaintext)], nil
 }
 
 // Encrypt returns a newly allocated ciphertext+tag buffer (slow path / handshake use).

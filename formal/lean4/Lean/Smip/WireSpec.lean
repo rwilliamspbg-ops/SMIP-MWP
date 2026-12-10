@@ -7,7 +7,15 @@ The spec records the fixed header size, field offsets, and marshal length,
 with strict-length parsing that rejects trailing bytes.
 -/
 
-abbrev Byte := Nat
+/-- A wire byte: a canonical byte value in the range `0..255`.
+
+The real Go header uses `uint8`, so every byte is guaranteed to be below 256.
+Modeling `Byte` as `Fin 256` puts that invariant in the type itself, so the
+marshal/parse theorems no longer need an extra `∀ x ∈ b, x < 256`
+hypothesis.  (Previously this was `abbrev Byte := Nat`, which allowed
+non-canonical values such as `257` and made the reconstruction/injectivity
+statements false without a canonicality assumption.) -/
+abbrev Byte := Fin 256
 
 /-- Fixed header size in bytes. -/
 def headerSize : Nat := 96
@@ -75,15 +83,18 @@ theorem setDstID_readback (v : HeaderView) (id : Vector Byte 32)
   have hmin : min 32 v.buf.length = 32 := by omega
   simp [setDstID, hmin]
 
-/- Helper: represent natural numbers as big-endian bytes (most-significant first). -/
+/-- The low byte of `x`, as a canonical byte (`x % 256 < 256`). -/
+def lowByte (x : Nat) : Byte := ⟨x % 256, Nat.mod_lt x (by decide)⟩
+
+/-- Helper: represent natural numbers as big-endian bytes (most-significant first). -/
 def natToBytes : Nat → Nat → List Byte
   | 0, _ => []
   | Nat.succ n, x =>
     let tail := natToBytes n (x / 256)
-    tail ++ [x % 256]
+    tail ++ [lowByte x]
 
 def bytesToNat (bs : List Byte) : Nat :=
-  bs.foldl (fun acc b => acc * 256 + b) 0
+  bs.foldl (fun (acc : Nat) (b : Byte) => acc * 256 + (b : Nat)) 0
 
 /- Pack a `WireHeader` into a byte list of length `headerSize`. -/
 def marshal (h : WireHeader) : List Byte :=
@@ -193,9 +204,10 @@ theorem bytesToNat_natToBytes_inverse :
     dsimp [bytesToNat]
     -- bytesToNat (l ++ [b]) = bytesToNat l * 256 + b
     have concat_eq :
-        List.foldl (fun acc b => acc * 256 + b) 0 (natToBytes n (x / 256) ++ [x % 256]) =
-          bytesToNat (natToBytes n (x / 256)) * 256 + (x % 256) := by
-      simp [bytesToNat]
+            List.foldl (fun (acc : Nat) (b : Byte) => acc * 256 + (b : Nat)) 0
+                          (natToBytes n (x / 256) ++ [lowByte x]) =
+              bytesToNat (natToBytes n (x / 256)) * 256 + (x % 256) := by
+          simp [bytesToNat, lowByte]
     rw [concat_eq, ih_res]
     simpa [Nat.mul_comm] using Nat.div_add_mod x 256
 

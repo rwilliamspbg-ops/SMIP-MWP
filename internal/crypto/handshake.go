@@ -247,18 +247,38 @@ func (s *HybridKEXState) CheckTimeout() error {
 	return nil
 }
 
-// IncrementSeqCounter increments the sequence counter and checks the replay window.
+// IncrementSeqCounter returns the next send-side sequence number for this
+// session and records it in the used-nonce ledger.
+//
+// This is a SEND-side nonce allocator, not a receive replay check: it never
+// inspects packets and has no receive path. The caller must use the returned
+// sequence number exactly once with Encrypt* and must not reuse it.
+//
+// The duplicate check happens before the counter/ledger are mutated, so a
+// rejected sequence leaves seqCounter and the ledger exactly as they were.
+// On error the returned value is 0 and must not be used.
+//
+// The ledger retains the newest MaxReplayWindow nonces and evicts the oldest.
+// Eviction is safe only because seqCounter is monotonic: a caller must not
+// reset seqCounter (or reuse this state after a rekey) without rotating keys.
+// Cleanup clears the ledger but deliberately does not rewind seqCounter, so a
+// reused state cannot hand out old nonces.
 func (s *HybridKEXState) IncrementSeqCounter() (uint64, error) {
-	s.seqCounter++
-	seq := s.seqCounter
-
-	if _, exists := s.seqWindow[seq]; exists {
-		return seq, fmt.Errorf("crypto: replay attack detected for session %x", s.sessionID[:])
+	if s.seqCounter >= MaxSequenceNumber {
+		return 0, ErrSessionExhausted
+	}
+	next := s.seqCounter + 1
+	if _, exists := s.seqWindow[next]; exists {
+		// Defensive: the counter is monotonic, so this should be unreachable
+		// unless the caller rolled seqCounter back or reused a stale ledger.
+		// Leave both the counter and the ledger untouched.
+		return 0, fmt.Errorf("crypto: replay attack detected for session %x", s.sessionID[:])
 	}
 
-	// Evict oldest entry when window is full (O(n) scan is fine at MaxReplayWindow=64).
+	// Evict the oldest entry only once we know this nonce is new and will be
+	// recorded, so a rejected call cannot shrink the ledger.
 	if len(s.seqWindow) >= MaxReplayWindow {
-		oldest := seq
+		oldest := next
 		for seen := range s.seqWindow {
 			if seen < oldest {
 				oldest = seen
@@ -267,8 +287,9 @@ func (s *HybridKEXState) IncrementSeqCounter() (uint64, error) {
 		delete(s.seqWindow, oldest)
 	}
 
-	s.seqWindow[seq] = struct{}{}
-	return seq, nil
+	s.seqCounter = next
+	s.seqWindow[next] = struct{}{}
+	return next, nil
 }
 
 // CheckRetries returns an error if the max retry limit has been exceeded.

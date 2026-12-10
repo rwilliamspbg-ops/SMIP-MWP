@@ -8,32 +8,37 @@ namespace Smip
 This file extends the abstract byte-level model of `Smip.WireSpec` with
 Layer-1 framing and fail-closed validation properties.
 
-**Model scope.** `Byte` is an abbreviation for `Nat` in `Smip.WireSpec`, so the
-type does not by itself enforce the 0..255 range of a real byte.  Every theorem
-about reconstructing an arbitrary 96-byte buffer therefore carries the explicit
-hypothesis that all of its bytes are below 256 (the canonical-byte / `uint8`
-condition that the real Go type guarantees but the abstract `Nat` abbreviation
-does not).  Without that condition the reconstruction and injectivity statements
-are false: for example, the two-byte sequences `[257, 0]` and `[256, 256]` have
-the same `bytesToNat`, so two different 96-byte buffers can parse to the same
-header.
+**Model scope.** `Smip.WireSpec.Byte` is `Fin 256`, i.e. the type of canonical
+`uint8` values, so every element of a `List Byte` is automatically in `0..255`.
+No canonical-byte hypothesis is needed on reconstruction or injectivity:
+`eq_natToBytes_canonical` (below) shows any byte list is the big-endian encoding
+of its numeric value, and hence a parsed 96-byte buffer equals `marshal h`.
 
 This is an abstract security model, not a claim about the exact control flow of
 the real Go parser.  `reservedFlags` and `parseValid` model a stricter
 validator; they do not assert what the current Go implementation does.
 -/
 
-/-- Helper: `bytesToNat` of a cons cell. -/
-private theorem bytesToNat_cons (a : Byte) (l : List Byte) :
-    bytesToNat (a :: l) = a * 256 ^ l.length + bytesToNat l := by
-  induction l generalizing a with
+/-- Helper: folding the big-endian accumulator over a list. -/
+private theorem foldl_bytesToNat (acc : Nat) (l : List Byte) :
+    l.foldl (fun (acc : Nat) (b : Byte) => acc * 256 + (b : Nat)) acc =
+      acc * 256 ^ l.length + bytesToNat l := by
+  induction l generalizing acc with
   | nil => simp [bytesToNat]
   | cons b l ih =>
-      have h1 : bytesToNat (a :: b :: l) = bytesToNat ((a * 256 + b) :: l) := by
-        simp [bytesToNat]
-      rw [h1, ih (a * 256 + b), List.length_cons, ih b, Nat.pow_succ]
+      rw [List.foldl_cons, ih (acc * 256 + (b : Nat))]
+      rw [show bytesToNat (b :: l) =
+            l.foldl (fun (acc : Nat) (b : Byte) => acc * 256 + (b : Nat)) b by
+          simp [bytesToNat, List.foldl_cons]]
+      rw [ih b, List.length_cons, Nat.pow_succ']
       rw [Nat.add_mul]
       ac_rfl
+
+/-- Helper: `bytesToNat` of a cons cell. -/
+private theorem bytesToNat_cons (a : Byte) (l : List Byte) :
+    bytesToNat (a :: l) = (a : Nat) * 256 ^ l.length + bytesToNat l := by
+  have h := foldl_bytesToNat (a : Nat) l
+  simpa [bytesToNat, List.foldl_cons] using h
 
 /-- Helper: `bytesToNat` respects concatenation, shifting the left part by the
     length of the right part. -/
@@ -73,7 +78,7 @@ private theorem mem_dropLast_mem (l : List Byte) (x : Byte) (hx : x ∈ l.dropLa
 
 /-- Any canonical list is the big-endian encoding of its numeric value. -/
 private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.length = n)
-    (h : ∀ x ∈ l, x < 256) : l = natToBytes n (bytesToNat l) := by
+    (hbytes : ∀ x ∈ l, (x : Nat) < 256) : l = natToBytes n (bytesToNat l) := by
   induction n generalizing l with
   | zero =>
       have hl0 : l = [] := List.length_eq_zero_iff.mp hl
@@ -93,8 +98,8 @@ private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.le
                 simp at this
                 omega
               subst n
-              have hb : b < 256 := h b (by simp)
-              simp [natToBytes, bytesToNat, Nat.mod_eq_of_lt hb]
+              have hb : (b : Nat) < 256 := hbytes b (by simp : b ∈ [b])
+              simp [natToBytes, bytesToNat, lowByte, Nat.mod_eq_of_lt hb]
           | cons b' l'' =>
               have htail : b' :: l'' ≠ [] := by simp
               have hpre : (b :: (b' :: l'').dropLast).length = n := by
@@ -109,18 +114,16 @@ private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.le
                   lhs
                   rw [htail']
                 simp
-              have hmem : ∀ x ∈ (b :: (b' :: l'').dropLast), x < 256 := by
+              have hmem : ∀ x ∈ (b :: (b' :: l'').dropLast), (x : Nat) < 256 := by
                 intro x hx
-                apply h
-                rw [hsplit]
-                exact List.mem_append_left _ hx
+                exact hbytes x (by rw [hsplit]; exact List.mem_append_left _ hx)
               have hIH := ih (b :: (b' :: l'').dropLast) hpre hmem
               have hx : bytesToNat (b :: b' :: l'') =
                   bytesToNat (b :: (b' :: l'').dropLast) * 256 + (b' :: l'').getLast htail := by
                 rw [hsplit, bytesToNat_append]
                 simp [bytesToNat]
-              have hlz : (b' :: l'').getLast htail < 256 :=
-                h _ (by rw [hsplit]; simp)
+              have hlz : ((b' :: l'').getLast htail : Nat) < 256 :=
+                hbytes _ (by rw [hsplit]; simp)
               have hhi : bytesToNat (b :: (b' :: l'').dropLast) * 256 + (b' :: l'').getLast htail
                   < (bytesToNat (b :: (b' :: l'').dropLast) + 1) * 256 := by
                 rw [Nat.add_mul, Nat.one_mul]
@@ -146,6 +149,12 @@ private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.le
                   = (b' :: l'').getLast htail := by
                 rw [← hsplit]
                 exact hmod
+              have hlow : lowByte (bytesToNat
+                  ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail]))
+                  = (b' :: l'').getLast htail := by
+                apply Fin.ext
+                rw [← hsplit]
+                exact hmod
               have hnat : natToBytes (n + 1)
                   (bytesToNat ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail]))
                   = natToBytes n (bytesToNat (b :: (b' :: l'').dropLast))
@@ -154,9 +163,9 @@ private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.le
                     (bytesToNat ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail]))
                     = natToBytes n
                         ((bytesToNat ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail])) / 256)
-                        ++ [(bytesToNat ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail])) % 256]
-                    by rfl]
-                rw [hdiv', hmod']
+                        ++ [lowByte (bytesToNat ((b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail]))]
+                    by simp [natToBytes]]
+                rw [hdiv', hlow]
               calc
                 b :: b' :: l'' = (b :: (b' :: l'').dropLast) ++ [(b' :: l'').getLast htail] := hsplit
                 _ = natToBytes n (bytesToNat (b :: (b' :: l'').dropLast))
@@ -168,26 +177,28 @@ private theorem eq_natToBytes_of_all_lt_aux (n : Nat) (l : List Byte) (hl : l.le
                       rw [hsplit, hnat]
 
 /-- Any canonical list is the big-endian encoding of its numeric value. -/
-private theorem eq_natToBytes_of_all_lt (l : List Byte) (h : ∀ x ∈ l, x < 256) :
+private theorem eq_natToBytes_of_all_lt (l : List Byte) (h : ∀ x ∈ l, (x : Nat) < 256) :
     l = natToBytes l.length (bytesToNat l) :=
   eq_natToBytes_of_all_lt_aux l.length l rfl h
+
+/-- Any canonical byte list (`Byte = Fin 256`) is the big-endian encoding of
+    its numeric value; no extra canonicality hypothesis is required. -/
+private theorem eq_natToBytes_canonical (l : List Byte) :
+    l = natToBytes l.length (bytesToNat l) :=
+  eq_natToBytes_of_all_lt l (fun x _ => x.isLt)
 
 /-- A fixed-length slice of a canonical buffer is the big-endian encoding of
     the natural number it holds. -/
 private theorem drop_take_eq_natToBytes (b : List Byte) (hb : b.length = headerSize)
-    (hbytes : ∀ x ∈ b, x < 256) (off len : Nat) (hoff : off + len ≤ headerSize) :
+    (off len : Nat) (hoff : off + len ≤ headerSize) :
     (b.drop off).take len = natToBytes len (bytesToNat ((b.drop off).take len)) := by
-  have hmem : ∀ x ∈ (b.drop off).take len, x < 256 := by
-    intro x hx
-    apply hbytes x
-    exact List.mem_of_mem_drop (List.mem_of_mem_take hx)
   have hlen : ((b.drop off).take len).length = len := by
     rw [List.length_take, List.length_drop, hb]
     have hmin : min len (headerSize - off) = len := by
       have : len ≤ headerSize - off := by omega
       exact Nat.min_eq_left this
     rw [hmin]
-  have h := eq_natToBytes_of_all_lt ((b.drop off).take len) hmem
+  have h := eq_natToBytes_canonical ((b.drop off).take len)
   rwa [hlen] at h
 
 /-- Decompose a 96-byte buffer into its seven fixed-width field slices. -/
@@ -229,7 +240,7 @@ private theorem split96 (b : List Byte) (hb : b.length = headerSize) :
 
 /-- A canonical 96-byte buffer that parses to `h` is exactly `marshal h`. -/
 private theorem parse_eq_marshal_of_length (b : List Byte) (h : WireHeader)
-    (hb : b.length = headerSize) (hbytes : ∀ x ∈ b, x < 256)
+    (hb : b.length = headerSize)
     (hp : parse b = some h) : b = marshal h := by
   simp [parse, headerSize, hb] at hp
   conv =>
@@ -239,20 +250,20 @@ private theorem parse_eq_marshal_of_length (b : List Byte) (h : WireHeader)
   simp only [marshal]
   conv =>
     lhs
-    rw [drop_take_eq_natToBytes b hb hbytes 64 4 (by decide),
-      drop_take_eq_natToBytes b hb hbytes 68 8 (by decide),
-      drop_take_eq_natToBytes b hb hbytes 92 2 (by decide),
-      drop_take_eq_natToBytes b hb hbytes 94 2 (by decide)]
+    rw [drop_take_eq_natToBytes b hb 64 4 (by decide),
+      drop_take_eq_natToBytes b hb 68 8 (by decide),
+      drop_take_eq_natToBytes b hb 92 2 (by decide),
+      drop_take_eq_natToBytes b hb 94 2 (by decide)]
   simp [vecOfList]
 
-/-- **Parse injectivity on fixed 96-byte headers.**  If two canonical 96-byte
-    buffers both parse to the same header, they are equal. -/
+/-- **Parse injectivity on fixed 96-byte headers.**  If two 96-byte buffers
+    (canonical bytes by construction) both parse to the same header, they are
+    equal. -/
 theorem parse_injective_of_fixed_length (b₁ b₂ : List Byte) (h : WireHeader)
     (h₁ : b₁.length = headerSize) (h₂ : b₂.length = headerSize)
-    (hb₁ : ∀ x ∈ b₁, x < 256) (hb₂ : ∀ x ∈ b₂, x < 256)
     (hp₁ : parse b₁ = some h) (hp₂ : parse b₂ = some h) : b₁ = b₂ := by
-  have r₁ : b₁ = marshal h := parse_eq_marshal_of_length b₁ h h₁ hb₁ hp₁
-  have r₂ : b₂ = marshal h := parse_eq_marshal_of_length b₂ h h₂ hb₂ hp₂
+  have r₁ : b₁ = marshal h := parse_eq_marshal_of_length b₁ h h₁ hp₁
+  have r₂ : b₂ = marshal h := parse_eq_marshal_of_length b₂ h h₂ hp₂
   rw [r₁, r₂]
 
 /-- A wire frame: a fixed 96-byte header plus a payload whose length is
@@ -414,9 +425,8 @@ theorem parseValid_marshal_some (h : WireHeader)
 /-- Roadmap-name alias for the fixed-length injectivity theorem. -/
 theorem parse_injective_on_header_len (b₁ b₂ : List Byte) (h : WireHeader)
     (h₁ : b₁.length = headerSize) (h₂ : b₂.length = headerSize)
-    (hb₁ : ∀ x ∈ b₁, x < 256) (hb₂ : ∀ x ∈ b₂, x < 256)
     (hp₁ : parse b₁ = some h) (hp₂ : parse b₂ = some h) : b₁ = b₂ :=
-  parse_injective_of_fixed_length b₁ b₂ h h₁ h₂ hb₁ hb₂ hp₁ hp₂
+  parse_injective_of_fixed_length b₁ b₂ h h₁ h₂ hp₁ hp₂
 
 /-- Roadmap-name alias for the frame framing soundness theorem. -/
 theorem parseFrame_length_sound (buf : List Byte) (h : WireHeader) (p : List Byte)

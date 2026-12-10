@@ -300,4 +300,264 @@ theorem post_validation_amplification_exceeds_bound (s : ResponderState) (respon
   have hgt : s.bytesSent + response > 3 * s.bytesReceived := by omega
   simpa using hgt
 
+/-!
+## 3. Finite trace-level pre-validation bound
+
+The single-step theorem composes over a finite trace, but the composition is
+not stated. This section models a finite pre-validation trace as a list of
+response sizes plus a proof that every send respects the per-step budget at
+the state it is sent from, folds the trace with `runPreVerification`, and
+proves the cumulative bound by induction on the trace.
+-/
+
+/-- A finite pre-validation trace: the sequence of response sizes sent by the
+    responder before the client's cookie is validated. -/
+abbrev PreVerificationTrace := List Nat
+
+/-- `PreVerificationTraceValid s responses` means that sending `responses` from
+    `s` as a sequence of `ResponderStep.preVerification` steps is legal: the
+    cookie stays unvalidated and every send keeps the cumulative send within
+    the 3x budget at the current state. -/
+def PreVerificationTraceValid (s : ResponderState) : List Nat → Prop
+  | [] => True
+  | response :: responses =>
+      s.cookieValid = false ∧
+      s.bytesSent + response ≤ preVerificationBudget s.bytesReceived ∧
+      PreVerificationTraceValid { s with bytesSent := s.bytesSent + response } responses
+
+/-- Fold a pre-validation trace, threading the responder state. -/
+def runPreVerification (s : ResponderState) : List Nat → ResponderState
+  | [] => s
+  | response :: responses =>
+      runPreVerification { s with bytesSent := s.bytesSent + response } responses
+
+/-- The bytes sent by a pre-validation trace are the initial bytes plus the
+    sum of its response sizes. -/
+theorem runPreVerification_bytesSent (s : ResponderState) (responses : List Nat) :
+    (runPreVerification s responses).bytesSent = s.bytesSent + responses.sum := by
+  induction responses generalizing s with
+  | nil => simp [runPreVerification]
+  | cons response responses ih =>
+      simp only [runPreVerification, List.sum_cons]
+      have hstep := ih (s := { s with bytesSent := s.bytesSent + response })
+      rw [hstep]
+      simp [Nat.add_assoc]
+
+/-- A pre-validation trace never changes `cookieValid`. -/
+theorem runPreVerification_cookieValid (s : ResponderState) (responses : List Nat) :
+    (runPreVerification s responses).cookieValid = s.cookieValid := by
+  induction responses generalizing s with
+  | nil => simp [runPreVerification]
+  | cons response responses ih => simp [runPreVerification, ih]
+
+/-- Trace-level bound from an arbitrary unvalidated, within-budget state. -/
+theorem pre_verification_trace_bound_aux (s : ResponderState)
+    (hcookie : s.cookieValid = false)
+    (hinit : s.bytesSent ≤ preVerificationBudget s.bytesReceived)
+    (responses : List Nat) :
+    PreVerificationTraceValid s responses →
+    (runPreVerification s responses).bytesSent ≤
+      3 * (runPreVerification s responses).bytesReceived := by
+  induction responses generalizing s hcookie hinit with
+  | nil =>
+      intro h
+      simpa [runPreVerification, preVerificationBudget] using hinit
+  | cons response responses ih =>
+      intro h
+      simp only [PreVerificationTraceValid] at h
+      rcases h with ⟨hcookie', hbudget, hrest⟩
+      simp only [runPreVerification]
+      exact ih { s with bytesSent := s.bytesSent + response } hcookie'
+        (by simpa [preVerificationBudget] using hbudget) hrest
+
+/-- **Trace-level pre-verification amplification bound.** Starting from an
+    unvalidated responder state that is already within the 3x budget, every
+    finite sequence of pre-cookie sends that respects the existing per-step
+    budget keeps cumulative `bytesSent` within `3 * bytesReceived`. -/
+theorem pre_verification_amplification_trace_bound (s : ResponderState)
+    (hcookie : s.cookieValid = false)
+    (hinit : s.bytesSent ≤ preVerificationBudget s.bytesReceived)
+    (responses : List Nat)
+    (h : PreVerificationTraceValid s responses) :
+    (runPreVerification s responses).bytesSent ≤
+      3 * (runPreVerification s responses).bytesReceived :=
+  pre_verification_trace_bound_aux s hcookie hinit responses h
+
+/-- Same bound starting from the canonical initial responder state, which is
+    unvalidated and within budget for every received size. -/
+theorem pre_verification_amplification_trace_bound_initial (n : Nat) (responses : List Nat)
+    (h : PreVerificationTraceValid (initialResponderState n) responses) :
+    (runPreVerification (initialResponderState n) responses).bytesSent ≤
+      3 * (runPreVerification (initialResponderState n) responses).bytesReceived :=
+  pre_verification_amplification_trace_bound (initialResponderState n)
+    (by simp [initialResponderState])
+    (by simp [initialResponderState, preVerificationBudget])
+    responses h
+
+/-- Alias with the camelCase naming used elsewhere in this file. -/
+theorem preVerification_amplification_trace_bound (s : ResponderState)
+    (hcookie : s.cookieValid = false)
+    (hinit : s.bytesSent ≤ preVerificationBudget s.bytesReceived)
+    (responses : List Nat)
+    (h : PreVerificationTraceValid s responses) :
+    (runPreVerification s responses).bytesSent ≤
+      3 * (runPreVerification s responses).bytesReceived :=
+  pre_verification_amplification_trace_bound s hcookie hinit responses h
+
+/-!
+## 4. Explicit cookie-validation transition and the post-validation exception
+
+The previous section models only pre-verification sends. This section adds
+cookie validation as an explicit trace event (`validate`) and post-validation
+sends (`respond`), and shows that the 3x bound holds up to the first such event
+but need not hold afterward.
+-/
+
+/-- One event in an abstract responder trace.
+
+`preVerify r` is a send before cookie validation and must respect the 3x
+budget. `validate b` records an explicit cookie check; it does not move bytes.
+`respond r` is a send after cookie validation and is not subject to the
+pre-verification budget. -/
+inductive ResponderEvent where
+  | preVerify (response : Nat)
+  | validate (cookieOk : Bool)
+  | respond (response : Nat)
+  deriving Repr, DecidableEq
+
+/-- `ResponderTraceValid s events s'` means replaying `events` from `s` is a
+    legal responder trace ending at `s'`: every `preVerify` is a
+    budget-respecting pre-cookie send, `validate` records the cookie check,
+    and every `respond` occurs only when the cookie is valid. -/
+inductive ResponderTraceValid : ResponderState → List ResponderEvent → ResponderState → Prop where
+  | nil (s : ResponderState) :
+      ResponderTraceValid s [] s
+  | preVerify (s : ResponderState) (response : Nat) (events : List ResponderEvent) (s' : ResponderState)
+      (hcookie : s.cookieValid = false)
+      (hbudget : s.bytesSent + response ≤ preVerificationBudget s.bytesReceived)
+      (hrun : ResponderTraceValid { s with bytesSent := s.bytesSent + response } events s') :
+      ResponderTraceValid s (.preVerify response :: events) s'
+  | validate (s : ResponderState) (cookieOk : Bool) (events : List ResponderEvent) (s' : ResponderState)
+      (hrun : ResponderTraceValid (validateCookie s cookieOk) events s') :
+      ResponderTraceValid s (.validate cookieOk :: events) s'
+  | respond (s : ResponderState) (response : Nat) (events : List ResponderEvent) (s' : ResponderState)
+      (hcookie : s.cookieValid = true)
+      (hrun : ResponderTraceValid { s with bytesSent := s.bytesSent + response } events s') :
+      ResponderTraceValid s (.respond response :: events) s'
+
+/-- Fold a responder trace, threading the responder state. -/
+def runResponderTrace (s : ResponderState) : List ResponderEvent → ResponderState
+  | [] => s
+  | ResponderEvent.preVerify response :: events =>
+      runResponderTrace { s with bytesSent := s.bytesSent + response } events
+  | ResponderEvent.validate cookieOk :: events =>
+      runResponderTrace (validateCookie s cookieOk) events
+  | ResponderEvent.respond response :: events =>
+      runResponderTrace { s with bytesSent := s.bytesSent + response } events
+
+/-- A valid trace runs to its declared final state. -/
+theorem responderTraceValid_run_eq (s : ResponderState) {events : List ResponderEvent} {s' : ResponderState}
+    (h : ResponderTraceValid s events s') :
+    runResponderTrace s events = s' := by
+  induction h with
+  | nil s => rfl
+  | preVerify s response events s' hcookie hbudget hrun ih =>
+      simp [runResponderTrace, ih]
+  | validate s cookieOk events s' hrun ih =>
+      simpa [runResponderTrace, validateCookie] using ih
+  | respond s response events s' hcookie hrun ih =>
+      simp [runResponderTrace, ih]
+
+/-- Validation itself moves no bytes. -/
+theorem validateCookie_bytes (s : ResponderState) (cookieOk : Bool) :
+    (validateCookie s cookieOk).bytesReceived = s.bytesReceived ∧
+    (validateCookie s cookieOk).bytesSent = s.bytesSent := by
+  cases cookieOk <;> simp [validateCookie]
+
+/-- Run a trace but stop before the first event that is not a pre-verification
+    send, i.e. before the first cookie validation or post-validation send. -/
+def runPreValidationOnly (s : ResponderState) : List ResponderEvent → ResponderState
+  | [] => s
+  | ResponderEvent.preVerify response :: events =>
+      runPreValidationOnly { s with bytesSent := s.bytesSent + response } events
+  | _ :: _ => s
+
+/-- Auxiliary induction for the up-to-validation bound: the 3x bound holds for
+    the state reached by processing only pre-verification sends, assuming the
+    current state is unvalidated and within budget. -/
+theorem responderTraceBound_aux (s : ResponderState) {events : List ResponderEvent} {s' : ResponderState}
+    (h : ResponderTraceValid s events s') :
+    s.cookieValid = false → s.bytesSent ≤ preVerificationBudget s.bytesReceived →
+    (runPreValidationOnly s events).bytesSent ≤
+      3 * (runPreValidationOnly s events).bytesReceived := by
+  induction h with
+  | nil s =>
+      intro hcookie hinit
+      simpa [runPreValidationOnly, preVerificationBudget] using hinit
+  | preVerify s response events s' hcookie0 hbudget hrun ih =>
+      intro hcookie0 hinit0
+      exact ih (by simpa using hcookie0) (by simpa [preVerificationBudget] using hbudget)
+  | validate s cookieOk events s' hrun ih =>
+      intro hcookie0 hinit0
+      simpa [runPreValidationOnly, preVerificationBudget] using hinit0
+  | respond s response events s' hcookie0 hrun ih =>
+      intro hcookie0 hinit0
+      simpa [runPreValidationOnly, preVerificationBudget] using hinit0
+
+/-- **Bound up to validation.** For a valid trace, the state reached by
+    processing only pre-verification sends — i.e. the state immediately before
+    the first cookie validation or post-validation send — satisfies the 3x
+    bound, provided the initial state is unvalidated and within budget. -/
+theorem responderTrace_bound_until_validation (s : ResponderState)
+    (hcookie : s.cookieValid = false)
+    (hinit : s.bytesSent ≤ preVerificationBudget s.bytesReceived)
+    {events : List ResponderEvent} {s' : ResponderState}
+    (h : ResponderTraceValid s events s') :
+    (runPreValidationOnly s events).bytesSent ≤
+      3 * (runPreValidationOnly s events).bytesReceived :=
+  responderTraceBound_aux s h hcookie hinit
+
+/-- **Post-validation exception at the trace level.** After validating the
+    cookie, a response larger than 3x the bytes received is still a legal
+    responder step, and the resulting trace ends outside the pre-verification
+    bound. -/
+theorem responderTrace_post_validation_can_exceed_bound (n response : Nat)
+    (hbig : 3 * n < response) :
+    (runResponderTrace (initialResponderState n)
+      [ResponderEvent.validate true, ResponderEvent.respond response]).bytesSent >
+      3 * (runResponderTrace (initialResponderState n)
+        [ResponderEvent.validate true, ResponderEvent.respond response]).bytesReceived := by
+  have hrun : runResponderTrace (initialResponderState n)
+      [ResponderEvent.validate true, ResponderEvent.respond response]
+      = { (initialResponderState n) with cookieValid := true, bytesSent := response } := by
+    simp [runResponderTrace, initialResponderState, validateCookie]
+  rw [hrun]
+  simp [initialResponderState]
+  omega
+
+/-- The post-validation counterexample is itself a valid trace: the cookie is
+    validated first, so the later `respond` is permitted and budget-free. -/
+theorem responderTrace_post_validation_valid' (n response : Nat) :
+    ResponderTraceValid (initialResponderState n)
+      [ResponderEvent.validate true, ResponderEvent.respond response]
+      ({ (initialResponderState n) with cookieValid := true, bytesSent := response } : ResponderState) := by
+  refine ResponderTraceValid.validate (initialResponderState n) true [ResponderEvent.respond response]
+    { (initialResponderState n) with cookieValid := true, bytesSent := response } ?_
+  · refine ResponderTraceValid.respond (validateCookie (initialResponderState n) true) response []
+      { (initialResponderState n) with cookieValid := true, bytesSent := response } ?_ ?_
+    · simp [validateCookie]
+    · simpa [validateCookie, initialResponderState] using
+        (ResponderTraceValid.nil ({ validateCookie (initialResponderState n) true with bytesSent := response } : ResponderState))
+
+theorem responderTrace_post_validation_valid (n response : Nat) :
+    ResponderTraceValid (initialResponderState n)
+      [ResponderEvent.validate true, ResponderEvent.respond response]
+      (runResponderTrace (initialResponderState n)
+        [ResponderEvent.validate true, ResponderEvent.respond response]) := by
+  rw [responderTraceValid_run_eq (s := initialResponderState n)
+    (events := [ResponderEvent.validate true, ResponderEvent.respond response])
+    (s' := { (initialResponderState n) with cookieValid := true, bytesSent := response })
+    (responderTrace_post_validation_valid' n response)]
+  exact responderTrace_post_validation_valid' n response
+
 end Smip

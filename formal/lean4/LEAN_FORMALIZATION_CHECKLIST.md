@@ -58,7 +58,9 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) marshal length and fixed-size bounds.
 - [x] Formalize [internal/wire/header.go](../../internal/wire/header.go) zero-copy view/setter invariants.
 - [x] Add [Lean/Smip/WireSecuritySpec.lean](Lean/Smip/WireSecuritySpec.lean) for canonical 96-byte parse injectivity (`parse_injective_on_header_len`), exact-frame framing soundness (`parseFrame_length_sound`), and reserved-flag fail-closed validation (`parseValid_rejects_reserved_flags`).
-	- Model note: `Smip.WireSpec.Byte` is `Nat`, so the injectivity theorem carries `∀ x ∈ b, x < 256`; this is the uint8 canonicality condition guaranteed by the real byte type.
+	- Model note: `Smip.WireSpec.Byte` is `Fin 256`, so the type itself enforces
+  canonical uint8 values; `parse_injective_on_header_len` and
+  `parse_injective_of_fixed_length` carry no `∀ x ∈ b, x < 256` hypotheses.
 
 ### Crypto
 
@@ -68,7 +70,7 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [kex.go](../../kex.go) session-secret derivation and length checks.
 - [x] Formalize [internal/crypto/handshake.go](../../internal/crypto/handshake.go) cleanup/state lifecycle behavior.
 - [x] Add [Lean/Smip/ReplaySpec.lean](Lean/Smip/ReplaySpec.lean) for sliding-window duplicate/floor rejection without mutation (`replay_window_rejects_duplicate`, `replay_window_rejects_out_of_window`) and sender nonce freshness (`send_nonce_never_reused`, `sendBatch_nodup`).
-- [x] Add [Lean/Smip/HandshakeSecuritySpec.lean](Lean/Smip/HandshakeSecuritySpec.lean) for fail-closed establishment (`established_requires_auth`, `fail_closed`) and the 3x pre-verification amplification bound (`pre_verification_amplification_bound`).
+- [x] Add [Lean/Smip/HandshakeSecuritySpec.lean](Lean/Smip/HandshakeSecuritySpec.lean) for fail-closed establishment (`established_requires_auth`, `fail_closed`), the per-step 3x pre-verification bound (`pre_verification_amplification_bound`), and the trace-level cumulative bound (`pre_verification_amplification_trace_bound`, `responderTrace_bound_until_validation`) with the explicit post-validation exception (`responderTrace_post_validation_can_exceed_bound`, `responderTrace_post_validation_valid`).
 
 ### AF_XDP
 
