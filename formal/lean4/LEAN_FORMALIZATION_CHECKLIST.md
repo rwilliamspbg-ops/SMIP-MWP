@@ -49,6 +49,8 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/routing/router_enhanced.go](../../internal/routing/router_enhanced.go) additive wrapper behavior.
 - [x] Add [Lean/Smip/RoutingSecuritySpec.lean](Lean/Smip/RoutingSecuritySpec.lean) for route-action totality/determinism and snapshot congruence (`lookupRoute_total`, `lookupRoute_congr_table`, `resolve_congr`).
 - [x] Add flow invariants for path switching and sequence monotonicity (`switchPath_preserves_seq`, `advanceSeq_switchPath_commute`, `flowSequence_seq_eq`).
+- [x] Harden `router_enhanced.go` with an RWMutex around `lpmEntries` and add concurrent add/lookup coverage (`TestEnhancedTableConcurrentLPM`); the race detector is unavailable on the host.
+- [x] Add concurrent opt-in replay-window coverage (`TestHybridSessionReplayConcurrentUniqueAndReplay`) for unique/replay phases and no-mutation snapshots.
 
 ### Wire Format
 

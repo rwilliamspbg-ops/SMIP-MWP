@@ -82,10 +82,18 @@ cryptographic implementation or the Go control plane's concurrency.
 - Tests cover window bounds, duplicates, below-floor rejection, pruning,
   bitmap shift boundaries, the reference-model differential test, default
   behavior preservation, and an AF_XDP-style receive path.
+- `internal/routing/router_enhanced.go` guards `lpmEntries` with an RWMutex;
+  `TestEnhancedTableConcurrentLPM` stresses concurrent additions/lookups and
+  verifies the first longest-match route after the writes.
+- `internal/crypto/replay_concurrency_test.go` stresses 256 unique decryptions
+  in concurrent batches and a 256-way replay barrier, checking rejected
+  packets leave the window snapshot/buffers unchanged while a fresh sequence
+  still advances the window.
 - Residual gaps: global nonce uniqueness across rekeys, a direct formal
   proof from the Go source (the Lean model covers the authenticated bitmap
-  algorithm), and the unchanged unsynchronized `Encrypt` path when a replay
-  window is configured.
+  algorithm), the unchanged unsynchronized `Encrypt` path when a replay
+  window is configured, and data-race freedom (the `-race` detector needs
+  cgo/gcc, unavailable on this Windows host; functional/stress runs pass).
 
 ## Verification gates
 
