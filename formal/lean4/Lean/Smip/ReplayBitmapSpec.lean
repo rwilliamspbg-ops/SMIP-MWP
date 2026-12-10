@@ -14,6 +14,13 @@ endian concatenation of Go's two `uint64` words.  All sequence indices used by
 the algorithm are below 65, so the one-`Nat` presentation is exactly the
 two-word representation; the word split is not needed by the algorithm.
 
+The `authenticated` argument of `goRecv` is modelled as a bare `Bool`: this
+file proves correspondence for both branches (`goRecv_unsigned_corresp` and
+`goRecv_corresp`), but makes no claim about how that flag is computed (for
+example MAC verification) or about any Go authentication code path beyond the
+boolean parameter.  The abstract `Smip.recvPacket` has the same `!authenticated`
+early-return branch.
+
 No placeholders or unchecked assumptions are used.
 -/
 
@@ -725,6 +732,89 @@ theorem goInWindow_correspFull (g : GoWindow) (w : Smip.ReplayWindow)
         exact hbit hrec.2.2) hfloorw
     rw [hrecv] at hstep
     exact hstep.2 s
+/-! ## Receive-side (`goRecv`) correspondence -/
+
+/-- The unauthenticated `goRecv` path rejects without mutating the Go window,
+and the abstract receiver likewise rejects without changing its window.  This
+closes the residual gap in which the `false` branch of `goRecv` had no
+correspondence theorem: both sides return the input window and `false`. -/
+theorem goRecv_unsigned_corresp (g : GoWindow) (w : Smip.ReplayWindow)
+    (h : CorrespFull g w) (n : Nat) :
+    goRecv g n false = (g, false) ∧
+    Smip.recvPacket w n false = (w, false) ∧
+    (∀ s, Smip.Finset.mem (Smip.recvPacket w n false).1.bits s ↔
+      goRecorded (goRecv g n false).1 s) := by
+  have hgo : goRecv g n false = (g, false) := by simp [goRecv]
+  have hrecv : Smip.recvPacket w n false = (w, false) := by simp [Smip.recvPacket]
+  refine ⟨hgo, hrecv, ?_⟩
+  intro s
+  rw [hrecv, hgo]
+  exact h.recorded s
+
+/-- The authenticated `goRecv` path agrees with the abstract receiver's
+accept/reject decision.  After the step the Go window and the abstract window
+correspond fully, and the retained set (sequence numbers recorded by the Go
+window) matches the abstract window's bits exactly.  The four cases are the
+branches of `goStepAux`: below floor, new high, duplicate, in-window gap fill. -/
+theorem goRecv_authenticated_corresp (g : GoWindow) (w : Smip.ReplayWindow)
+    (h : CorrespFull g w) (n : Nat) :
+    goRecv g n true = goStep g n ∧
+    (Smip.recvPacket w n true).2 = (goStep g n).2 ∧
+    CorrespFull (goStep g n).1 (Smip.recvPacket w n true).1 ∧
+    (∀ s, Smip.Finset.mem (Smip.recvPacket w n true).1.bits s ↔
+      goRecorded (goStep g n).1 s) := by
+  have hstep : goRecv g n true = goStep g n := by simp [goRecv]
+  by_cases hlt : n < g.floor
+  · have hb := goStep_belowFloor_corresp g w h n hlt
+    refine ⟨hstep, ?_, ?_, ?_⟩
+    · rw [hb.1, hb.2]
+    · rw [hb.1, hb.2]
+      exact h
+    · intro s
+      rw [hb.1, hb.2]
+      exact h.recorded s
+  · by_cases hgt : g.maxSeq < n
+    · have hb := goStep_high_corresp g w h n hgt
+      have hrecv : Smip.recvPacket w n true = (Smip.accept w n, true) := by
+        apply Smip.recvPacket_accept
+        · intro hmem
+          have hrec : goRecorded g n := (h.recorded n).mp hmem
+          have : n ≤ g.maxSeq := hrec.2.1
+          omega
+        · rw [← h.floor_eq]
+          omega
+      refine ⟨hstep, ?_, ?_, ?_⟩
+      · rw [hb.1, hrecv]
+      · rw [hb.1, hrecv]
+        exact goHigh_correspFull g w h n hgt
+      · intro s
+        simpa [hb.1, hrecv] using hb.2 s
+    · have hle : g.floor ≤ n := by omega
+      have hlemax : n ≤ g.maxSeq := by omega
+      by_cases hbit : g.bits.testBit (n - g.floor)
+      · have hb := goStep_duplicate_corresp g w h n hle hlemax hbit
+        refine ⟨hstep, ?_, ?_, ?_⟩
+        · rw [hb.1, hb.2]
+        · rw [hb.1, hb.2]
+          exact h
+        · intro s
+          rw [hb.1, hb.2]
+          exact h.recorded s
+      · have hb := goStep_inWindow_corresp g w h n hle hlemax hbit
+        have hrecv : Smip.recvPacket w n true = (Smip.accept w n, true) := by
+          apply Smip.recvPacket_accept
+          · intro hmem
+            have hrec : goRecorded g n := (h.recorded n).mp hmem
+            exact hbit hrec.2.2
+          · rw [← h.floor_eq]
+            exact hle
+        refine ⟨hstep, ?_, ?_, ?_⟩
+        · rw [hb.1, hrecv]
+        · rw [hb.1, hrecv]
+          exact goInWindow_correspFull g w h n hle hlemax hbit
+        · intro s
+          simpa [hb.1, hrecv] using hb.2 s
+
 /-- Fold of Go steps over a packet sequence, threading the window and
 collecting accept/reject booleans in order. -/
 def goStepsAux (g : GoWindow) : List Nat → GoWindow × List Bool

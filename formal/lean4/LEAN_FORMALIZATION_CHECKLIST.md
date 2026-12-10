@@ -49,6 +49,8 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [internal/routing/router_enhanced.go](../../internal/routing/router_enhanced.go) additive wrapper behavior.
 - [x] Add [Lean/Smip/RoutingSecuritySpec.lean](Lean/Smip/RoutingSecuritySpec.lean) for route-action totality/determinism and snapshot congruence (`lookupRoute_total`, `lookupRoute_congr_table`, `resolve_congr`).
 - [x] Add flow invariants for path switching and sequence monotonicity (`switchPath_preserves_seq`, `advanceSeq_switchPath_commute`, `flowSequence_seq_eq`).
+- [x] Harden `router_enhanced.go` with an RWMutex around `lpmEntries` and add concurrent add/lookup coverage (`TestEnhancedTableConcurrentLPM`); the race detector is unavailable on the host.
+- [x] Add concurrent opt-in replay-window coverage (`TestHybridSessionReplayConcurrentUniqueAndReplay`) for unique/replay phases and no-mutation snapshots.
 
 ### Wire Format
 
@@ -70,7 +72,7 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [kex.go](../../kex.go) session-secret derivation and length checks.
 - [x] Formalize [internal/crypto/handshake.go](../../internal/crypto/handshake.go) cleanup/state lifecycle behavior.
 - [x] Add [Lean/Smip/ReplaySpec.lean](Lean/Smip/ReplaySpec.lean) for sliding-window duplicate/floor rejection without mutation (`replay_window_rejects_duplicate`, `replay_window_rejects_out_of_window`) and sender nonce freshness (`send_nonce_never_reused`, `sendBatch_nodup`).
-- [x] Add [Lean/Smip/ReplayBitmapSpec.lean](Lean/Smip/ReplayBitmapSpec.lean) modeling the Go two-word bitmap and proving per-step correspondence with `Smip.ReplaySpec` (high, in-window, below-floor, duplicate, zero-value/init), plus `goSteps_recvSteps_corresp` for boolean equality and final `CorrespFull` over arbitrary finite sequences.
+- [x] Add [Lean/Smip/ReplayBitmapSpec.lean](Lean/Smip/ReplayBitmapSpec.lean) modeling the Go two-word bitmap and proving per-step correspondence with `Smip.ReplaySpec` (high, in-window, below-floor, duplicate, zero-value/init), plus `goSteps_recvSteps_corresp` for boolean equality and final `CorrespFull` over arbitrary finite sequences, and `goRecv_unsigned_corresp`/`goRecv_authenticated_corresp` for the two `goRecv` auth branches.
 - [x] Add [Lean/Smip/NonceEpochSpec.lean](Lean/Smip/NonceEpochSpec.lean) for send-side nonce freshness, counter monotonicity, batch injectivity, and cleanup preserving the counter; add Go regression tests for Cleanup/duplicate/max-exhausted no-mutation (`TestCleanupPreservesCounterAndDoesNotReissueNonces`, `TestIncrementSeqCounterDuplicateNoMutation`, `TestIncrementSeqCounterMaxExhaustedNoMutation`).
 - [x] Add [Lean/Smip/HandshakeSecuritySpec.lean](Lean/Smip/HandshakeSecuritySpec.lean) for fail-closed establishment (`established_requires_auth`, `fail_closed`), the per-step 3x pre-verification bound (`pre_verification_amplification_bound`), and the trace-level cumulative bound (`pre_verification_amplification_trace_bound`, `responderTrace_bound_until_validation`) with the explicit post-validation exception (`responderTrace_post_validation_can_exceed_bound`, `responderTrace_post_validation_valid`).
 
