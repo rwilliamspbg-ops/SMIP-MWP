@@ -342,20 +342,18 @@ func PrederiveSession(combinedSecret, sessionInfo []byte) error {
 }
 
 // HybridSession holds the symmetric AEAD state derived from a hybrid KEX.
-// One HybridSession exists per sovereign tunnel; it is NOT safe for concurrent use
-// without external locking. When a replay window is configured (see
-// WithReplayWindow), DecryptInPlace guards the window with an internal mutex so
-// the opted-in receive path is safe for concurrent callers; the default path
-// retains the previous zero-copy behavior and race characteristics.
+// One HybridSession exists per sovereign tunnel. Encrypt/Decrypt use pooled
+// per-call nonce buffers and the replay window has its own mutex, so the
+// documented methods are safe for concurrent callers. Callers must not share
+// payload buffers they expect to mutate concurrently.
 type HybridSession struct {
 	aead      cipher.AEAD
 	nonceBase [NonceSize]byte // randomised per-session; XOR'd with seq counter
 	seqMask   uint64          // extra entropy mixed into nonce
-	nonceBuf  [NonceSize]byte // reusable nonce buffer for hot-path calls
 
 	// replay, when non-nil, enforces a receiver-side sliding window on seq.
-	// It is nil by default, which keeps NewHybridSession allocation- and
-	// lock-free on the zero-copy hot path.
+	// It is nil by default, which keeps NewHybridSession allocation-free on
+	// the zero-copy hot path.
 	replay        *ReplayWindow
 	replayMu      sync.Mutex
 	replayScratch []byte // reused scratch buffer for the replay-enabled path
@@ -506,20 +504,28 @@ func newAEAD(key []byte) (cipher.AEAD, error) {
 	return chacha20poly1305.New(key)
 }
 
-// buildNonce constructs a unique 12-byte nonce from the session base + sequence number.
-func (s *HybridSession) buildNonce(seq uint64) []byte {
-	nonce := s.nonceBuf[:]
+// hybridNoncePool recycles per-call nonce buffers. Each withNonce call gets a
+// private buffer, so concurrent encrypt/decrypt calls cannot observe or share
+// nonce state; the buffer is returned only after f completes.
+var hybridNoncePool = sync.Pool{
+	New: func() any {
+		nonce := [NonceSize]byte{}
+		return &nonce
+	},
+}
+
+// withNonce runs f with the session nonce for seq. Callers must not retain
+// nonce after f returns.
+func (s *HybridSession) withNonce(seq uint64, f func(nonce []byte)) {
+	noncePtr := hybridNoncePool.Get().(*[NonceSize]byte)
+	nonce := noncePtr[:]
+	defer hybridNoncePool.Put(noncePtr)
 	copy(nonce, s.nonceBase[:])
 	// XOR last 8 bytes with (seq ^ seqMask) — counters never repeat for this session.
 	existing := binary.BigEndian.Uint64(nonce[4:])
 	binary.BigEndian.PutUint64(nonce[4:], existing^seq^s.seqMask)
-	return nonce
+	f(nonce)
 }
-
-// EncryptInPlace encrypts payload in-place and appends the 16-byte authentication tag.
-//
-// CRITICAL: the backing array of payload must have at least cap(payload)+TagSize bytes
-// available, because Seal() will extend the slice to append the tag.
 
 // aadFromSeq encodes the sequence number as 8-byte big-endian AAD,
 // binding the packet sequence number to the ciphertext so that headers
@@ -541,11 +547,12 @@ func (s *HybridSession) EncryptInPlace(payload []byte, seq uint64) error {
 	if cap(payload) < len(payload)+TagSize {
 		return ErrInsufficientCapacity
 	}
-	nonce := s.buildNonce(seq)
-	originalLen := len(payload)
-	// Extend slice to accommodate tag; Seal writes cipher + tag starting at dst[:0].
-	extended := payload[:originalLen+TagSize]
-	s.aead.Seal(extended[:0], nonce, payload[:originalLen], aadFromSeq(seq))
+	s.withNonce(seq, func(nonce []byte) {
+		originalLen := len(payload)
+		// Extend slice to accommodate tag; Seal writes cipher + tag starting at dst[:0].
+		extended := payload[:originalLen+TagSize]
+		s.aead.Seal(extended[:0], nonce, payload[:originalLen], aadFromSeq(seq))
+	})
 	return nil
 }
 
@@ -562,9 +569,11 @@ func (s *HybridSession) EncryptTo(dst, plaintext []byte, seq uint64) ([]byte, er
 	if cap(dst) < len(plaintext)+TagSize {
 		return nil, ErrInsufficientCapacity
 	}
-	out := dst[:len(plaintext)+TagSize]
-	nonce := s.buildNonce(seq)
-	s.aead.Seal(out[:0], nonce, plaintext, aadFromSeq(seq))
+	var out []byte
+	s.withNonce(seq, func(nonce []byte) {
+		out = dst[:len(plaintext)+TagSize]
+		s.aead.Seal(out[:0], nonce, plaintext, aadFromSeq(seq))
+	})
 	return out, nil
 }
 
@@ -580,8 +589,11 @@ func (s *HybridSession) DecryptInPlace(payload []byte, seq uint64) ([]byte, erro
 	}
 	if s.replay == nil {
 		// Zero-copy hot path: unchanged when no replay window is configured.
-		nonce := s.buildNonce(seq)
-		plaintext, err := s.aead.Open(payload[:0], nonce, payload, aadFromSeq(seq))
+		var plaintext []byte
+		var err error
+		s.withNonce(seq, func(nonce []byte) {
+			plaintext, err = s.aead.Open(payload[:0], nonce, payload, aadFromSeq(seq))
+		})
 		if err != nil {
 			return nil, ErrAuthenticationFailed
 		}
@@ -595,17 +607,19 @@ func (s *HybridSession) DecryptInPlace(payload []byte, seq uint64) ([]byte, erro
 	s.replayMu.Lock()
 	defer s.replayMu.Unlock()
 
-	scratch := s.replayScratch
-	if cap(scratch) < len(payload) {
-		scratch = make([]byte, len(payload))
-		s.replayScratch = scratch
-	} else {
-		scratch = scratch[:len(payload)]
-	}
-	copy(scratch, payload)
-
-	nonce := s.buildNonce(seq)
-	plaintext, err := s.aead.Open(scratch[:0], nonce, scratch, aadFromSeq(seq))
+	var plaintext []byte
+	var err error
+	s.withNonce(seq, func(nonce []byte) {
+		scratch := s.replayScratch
+		if cap(scratch) < len(payload) {
+			scratch = make([]byte, len(payload))
+			s.replayScratch = scratch
+		} else {
+			scratch = scratch[:len(payload)]
+		}
+		copy(scratch, payload)
+		plaintext, err = s.aead.Open(scratch[:0], nonce, scratch, aadFromSeq(seq))
+	})
 	if err != nil {
 		return nil, ErrAuthenticationFailed
 	}

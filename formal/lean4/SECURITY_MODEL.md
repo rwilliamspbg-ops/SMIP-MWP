@@ -55,9 +55,9 @@ cryptographic implementation or the Go control plane's concurrency.
   `Nat` bitmap) and the unauthenticated `goRecv` path; the model covers the
   authenticated `goStep` path, finite sequences, and zero-value/init behavior.
   Go tests include a reference-model differential test.
-- Default `NewHybridSession` remains unprotected and lock-free. Replay
-  protection is opt-in; production receive paths must use
-  `NewHybridSessionWithReplay` / `WithReplayWindow`.
+- Default `NewHybridSession` remains unprotected. Replay protection is
+  opt-in; production receive paths must use `NewHybridSessionWithReplay` /
+  `WithReplayWindow`.
 - The bitmap model is a 128-bit `Nat` abstraction of Go's two `uint64`
   words; the concrete size-4 Go test is not separately instantiated, and the
   the `goRecv` per-branch theorems cover authenticated and unauthenticated steps, but a mixed authenticated/unauthenticated fold is not claimed.
@@ -91,11 +91,15 @@ cryptographic implementation or the Go control plane's concurrency.
   in concurrent batches and a 256-way replay barrier, checking rejected
   packets leave the window snapshot/buffers unchanged while a fresh sequence
   still advances the window.
+- `internal/crypto/hybrid.go` uses a `sync.Pool` of per-call nonce buffers
+  (`withNonce`); `TestHybridSessionConcurrentEncryptDecrypt` covers concurrent
+  encrypt/decrypt and concurrent replay rejection, and the Linux CI `-race`
+  job runs the package.
 - Residual gaps: global nonce uniqueness across rekeys, a direct formal
   proof from the Go source (the Lean model covers the authenticated bitmap
-  algorithm), the unchanged unsynchronized `Encrypt` path when a replay
-  window is configured, and data-race freedom (the `-race` detector needs
-  cgo/gcc, unavailable on this Windows host; functional/stress runs pass).
+  algorithm), and the default unprotected `NewHybridSession` path. Encrypt/decrypt
+  nonces are pooled per call and concurrency-tested; data-race freedom is
+  covered by the Linux CI `-race` job (not runnable on this Windows host).
 
 ## Verification gates
 
