@@ -17,6 +17,11 @@ cryptographic implementation or the Go control plane's concurrency.
   `parse_injective_on_header_len`).
 - `Smip.ReplaySpec`: abstract sliding-window duplicate/floor rejection without
   state mutation, sender nonce freshness, and batch nonce uniqueness.
+- `Smip.NonceEpochSpec`: send-side nonce-epoch freshness (returned nonce not
+  in the used ledger), counter increment by one, batch injectivity, and cleanup
+  clearing the ledger while preserving the counter (so old nonces cannot be
+  reissued). Cross-epoch uniqueness after a real rekey remains an operational
+  key-rotation/new-session assumption.
 - `Smip.HandshakeSecuritySpec`: fail-closed establishment requiring both
   authentication and transcript verification, the per-step 3x pre-verification
   bound, and a trace-level cumulative bound
@@ -33,9 +38,12 @@ cryptographic implementation or the Go control plane's concurrency.
 - Concrete ML-KEM, X25519, HKDF, or AEAD security; those are represented by
   abstract states/`Bool` verification results.
 - Go control-plane concurrency, linearizability, or scheduler behavior.
-- Global nonce uniqueness across batches/rekeys; the current batch theorem
-  proves pairwise uniqueness within one batch. `IncrementSeqCounter` is a
-  send-side allocator, not a receive replay check.
+- Global nonce uniqueness across rekeys: `NonceEpochSpec` proves within-epoch
+  freshness/injectivity and that cleanup preserves the counter/cannot reissue
+  old nonces, but cross-epoch uniqueness after a real rekey is an operational
+  key-rotation/new-session assumption. The batch theorem proves pairwise
+  uniqueness within one batch. `IncrementSeqCounter` is a send-side allocator,
+  not a receive replay check.
 - A formal proof that the Go bitmap `ReplayWindow` exactly matches
   `Smip.ReplaySpec`; Go tests include a reference-model differential test.
 - Default `NewHybridSession` remains unprotected and lock-free. Replay
@@ -55,6 +63,12 @@ cryptographic implementation or the Go control plane's concurrency.
 - `internal/crypto/handshake.go` hardens `IncrementSeqCounter` to enforce the
   max sequence and check duplicates before mutating the counter/ledger,
   returning 0 on error.
+- `internal/crypto/nonce_epoch_test.go` covers Cleanup preserving the counter
+  and not reissuing nonces, duplicate/max-exhausted rejection without
+  mutation, and the full ledger after cleanup.
+- `internal/crypto/replay_fuzz_test.go` fuzzes the bitmap against the map-based
+  reference after every step, comparing decisions, maxSeq, floor, and the full
+  retained set.
 - Tests cover window bounds, duplicates, below-floor rejection, pruning,
   bitmap shift boundaries, the reference-model differential test, default
   behavior preservation, and an AF_XDP-style receive path.

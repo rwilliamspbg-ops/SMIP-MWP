@@ -70,6 +70,7 @@ It is scoped to the current Lean model in [Lean/Smip/Phase3.lean](Lean/Smip/Phas
 - [x] Formalize [kex.go](../../kex.go) session-secret derivation and length checks.
 - [x] Formalize [internal/crypto/handshake.go](../../internal/crypto/handshake.go) cleanup/state lifecycle behavior.
 - [x] Add [Lean/Smip/ReplaySpec.lean](Lean/Smip/ReplaySpec.lean) for sliding-window duplicate/floor rejection without mutation (`replay_window_rejects_duplicate`, `replay_window_rejects_out_of_window`) and sender nonce freshness (`send_nonce_never_reused`, `sendBatch_nodup`).
+- [x] Add [Lean/Smip/NonceEpochSpec.lean](Lean/Smip/NonceEpochSpec.lean) for send-side nonce freshness, counter monotonicity, batch injectivity, and cleanup preserving the counter; add Go regression tests for Cleanup/duplicate/max-exhausted no-mutation (`TestCleanupPreservesCounterAndDoesNotReissueNonces`, `TestIncrementSeqCounterDuplicateNoMutation`, `TestIncrementSeqCounterMaxExhaustedNoMutation`).
 - [x] Add [Lean/Smip/HandshakeSecuritySpec.lean](Lean/Smip/HandshakeSecuritySpec.lean) for fail-closed establishment (`established_requires_auth`, `fail_closed`), the per-step 3x pre-verification bound (`pre_verification_amplification_bound`), and the trace-level cumulative bound (`pre_verification_amplification_trace_bound`, `responderTrace_bound_until_validation`) with the explicit post-validation exception (`responderTrace_post_validation_can_exceed_bound`, `responderTrace_post_validation_valid`).
 
 ### AF_XDP
