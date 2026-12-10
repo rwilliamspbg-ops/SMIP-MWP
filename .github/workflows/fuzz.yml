@@ -1,0 +1,35 @@
+name: Fuzz
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-replay-window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Download modules
+        run: go mod download
+
+      - name: Fuzz replay window (pull request, 2m)
+        if: github.event_name == 'pull_request'
+        run: go test ./internal/crypto -run '^$' -fuzz '^FuzzReplayWindowMatchesReference$' -fuzztime 2m
+
+      - name: Fuzz replay window (nightly/manual, 15m)
+        if: github.event_name != 'pull_request'
+        run: go test ./internal/crypto -run '^$' -fuzz '^FuzzReplayWindowMatchesReference$' -fuzztime 15m
