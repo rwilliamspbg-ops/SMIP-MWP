@@ -26,7 +26,9 @@ cryptographic implementation or the Go control plane's concurrency.
   and proves per-step correspondence with `Smip.ReplaySpec` for high, in-window,
   below-floor, duplicate, zero-value, and init cases. `goSteps_recvSteps_corresp`
   proves the boolean sequence and final `CorrespFull` for arbitrary finite
-  packet sequences.
+  packet sequences; `goRecv_unsigned_corresp` and
+  `goRecv_authenticated_corresp` cover the two `goRecv` authentication branches
+  per step (a mixed-sequence fold is not claimed).
 - `Smip.HandshakeSecuritySpec`: fail-closed establishment requiring both
   authentication and transcript verification, the per-step 3x pre-verification
   bound, and a trace-level cumulative bound
@@ -58,7 +60,7 @@ cryptographic implementation or the Go control plane's concurrency.
   `NewHybridSessionWithReplay` / `WithReplayWindow`.
 - The bitmap model is a 128-bit `Nat` abstraction of Go's two `uint64`
   words; the concrete size-4 Go test is not separately instantiated, and the
-  unauthenticated `goRecv` path has no correspondence theorem.
+  the `goRecv` per-branch theorems cover authenticated and unauthenticated steps, but a mixed authenticated/unauthenticated fold is not claimed.
 
 ## Go runtime follow-up (implemented, not Lean-proved)
 
